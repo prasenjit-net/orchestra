@@ -29,7 +29,7 @@ reference, and update any affected design document in the same change.
 | R-02 | Cancel during step execution is overwritten | High | Verified | Fixed (#12) |
 | R-03 | Leases are never renewed; long steps can run twice | High | Code reading | Fixed (#13) |
 | R-04 | `node.maxConcurrentTasks` is ignored; worker is serial | High | Code reading | Fixed (#14) |
-| R-05 | Callback delivery is not durable | Medium | Code reading | Open |
+| R-05 | Callback delivery is not durable | Medium | Code reading | Fixed (#15) |
 | R-06 | PostgreSQL event-sequence race | Medium | Suspected | Open |
 | R-07 | WebSocket dropped every 30 s by API timeout middleware | Medium | Code reading | Open |
 | R-08 | Slow AI endpoints exceed server `WriteTimeout` | Medium | Suspected | Open |
@@ -144,7 +144,7 @@ a long step is running.
 
 ### R-05 — Callback delivery is not durable
 
-- [ ] **R-05** · Medium · Code reading
+- [x] **R-05** · Medium · Code reading · Fixed in #15
 
 **Where:** `completeTask` (goroutine) → `deliverCallback` in `service_instances.go`.
 
