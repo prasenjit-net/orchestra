@@ -491,8 +491,8 @@ func (s *Service) normalizeDefinition(input CreateDefinitionInput) (DefinitionDo
 		if normalized.Retry.MaxAttempts <= 0 {
 			normalized.Retry.MaxAttempts = 1
 		}
-		if normalized.Retry.BackoffSeconds < 0 {
-			return DefinitionDocument{}, fmt.Errorf("step %q has invalid backoffSeconds", normalized.Name)
+		if err := validateRetryPolicy(normalized.Retry); err != nil {
+			return DefinitionDocument{}, fmt.Errorf("step %q: %w", normalized.Name, err)
 		}
 		if len(normalized.Input) == 0 {
 			normalized.Input = json.RawMessage(`{}`)

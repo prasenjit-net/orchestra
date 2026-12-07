@@ -317,7 +317,7 @@ a task look immediately runnable or expired.
 
 ### I-01 — Share task state-transition code
 
-- [ ] **I-01**
+- [x] **I-01** (`inOwnedTaskTxn` / `ownedTaskTxn` in `internal/workflow/task_transitions.go`)
 
 `completeTask`, `delayTask`, `waitTaskForSignal`, `handleTaskFailure` and `failTaskNow`
 each repeat: begin tx → load instance → append events → update task → update instance →
@@ -327,16 +327,20 @@ check and future invariants live in one place.
 
 ### I-02 — Exponential backoff with jitter for retries
 
-- [ ] **I-02**
+- [x] **I-02** (`backoffMultiplier`, `maxBackoffSeconds`, `jitter` in `RetryPolicy`; `internal/workflow/retry.go`)
 
 `handleTaskFailure` uses a fixed `retry.backoffSeconds`. Add an optional multiplier and
 max backoff with jitter; keep the existing field as the base delay.
 
 ### I-03 — Strengthen CI
 
-- [ ] **I-03a** Run `go test -race ./...` in CI.
+- [x] **I-03a** Run `go test -race ./...` in CI.
 - [x] **I-03b** Add a PostgreSQL job (service container) running the workflow tests against Postgres.
-- [ ] **I-03c** Add engine concurrency tests (parallel signal and completion, cancel during execution, lease expiry).
+- [x] **I-03c** Add engine concurrency tests (parallel signal and completion, cancel during execution, lease expiry).
+      (Added with the fixes: `TestPostgresConcurrentSignalsAndCompletionsDoNotRace`,
+      `TestPostgresCancelRacingCompletionLeavesNoRunnableTask`, `TestPostgresParallelWorkersClaimEachTaskOnce`,
+      `TestCancelDuringExecutionIsNotOverwritten`, `TestStaleClaimResultIsDiscardedAfterReclaim`,
+      `TestLongActivityKeepsLeaseAndRunsOnce`, `TestLeaseLossCancelsRunningActivity` and the worker-pool tests.)
 
 ### I-04 — Frontend tests
 
