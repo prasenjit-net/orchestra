@@ -123,8 +123,9 @@ the only synchronization mechanism.
 
 Concurrent runs for the same ref are canceled. The build job runs a PostgreSQL 16
 service container (trust authentication, reachable only from the job) and a separate
-"Test PostgreSQL integration" step that runs the PostgreSQL tests verbosely. CI currently has no browser test, race detector, vulnerability scan,
-or container smoke test.
+"Test PostgreSQL integration" step that runs the PostgreSQL tests verbosely. Both Go test
+steps run with the race detector (`make test GO_TEST_FLAGS=-race` locally). CI currently
+has no browser test, vulnerability scan, or container smoke test.
 
 To run the PostgreSQL tests locally:
 

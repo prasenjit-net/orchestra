@@ -73,11 +73,13 @@ jobs:
       - name: Lint frontend
         run: make lint-ui
 
+      # The race detector catches unsynchronized access in the worker pool,
+      # lease renewal, callbacks and live relay.
       - name: Test backend
-        run: make test
+        run: make test GO_TEST_FLAGS=-race
 
       - name: Test PostgreSQL integration
-        run: go test -count=1 -v -run '^TestPostgres' ./internal/workflow/ ./internal/liverelay/
+        run: go test -race -count=1 -v -run '^TestPostgres' ./internal/workflow/ ./internal/liverelay/
         env:
           ORCHESTRA_TEST_POSTGRES_URL: postgres://orchestra@localhost:5432/orchestra_test?sslmode=disable
 

@@ -6,6 +6,8 @@ GO_PACKAGES := $(shell go list ./... | grep -v '/ui/' || true)
 
 PORT ?=
 CONFIG ?=
+# Extra flags for `make test`, e.g. `make test GO_TEST_FLAGS=-race`.
+GO_TEST_FLAGS ?=
 
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
@@ -52,7 +54,7 @@ dev-all:
 
 test:
 	@echo "> Running Go tests…"
-	$(GO) test $(GO_PACKAGES)
+	$(GO) test $(GO_TEST_FLAGS) $(GO_PACKAGES)
 
 lint:
 	@echo "> Running go vet…"
