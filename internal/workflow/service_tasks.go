@@ -125,32 +125,49 @@ func (s *Service) CancelTask(ctx context.Context, taskID int64) (WorkflowTask, e
 	return s.applyTaskAction(ctx, taskID, "cancel")
 }
 
+// errTaskOwnershipLost reports that a task changed hands while this worker was
+// executing it: an operator canceled, paused or requeued it, or its lease
+// expired and another claim took over. The late result must be discarded.
+var errTaskOwnershipLost = errors.New("task is no longer owned by this worker")
+
 func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 	task, claimed, err := s.claimNextTask(ctx)
 	if err != nil || !claimed {
 		return claimed, err
 	}
 
+	if err := s.executeClaimedTask(ctx, task); err != nil {
+		if errors.Is(err, errTaskOwnershipLost) {
+			s.logger.Info("discarding result of task that is no longer owned by this worker",
+				"taskId", task.ID, "workflowId", task.WorkflowID, "stepName", task.StepName)
+			return true, nil
+		}
+		return true, err
+	}
+	return true, nil
+}
+
+func (s *Service) executeClaimedTask(ctx context.Context, task WorkflowTask) error {
 	instance, err := s.GetWorkflow(ctx, task.WorkflowID)
 	if err != nil {
-		return true, s.failTaskNow(ctx, task, err)
+		return s.failTaskNow(ctx, task, err)
 	}
 	details, err := s.GetDefinitionVersion(ctx, instance.DefinitionID, instance.DefinitionVersion)
 	if err != nil {
-		return true, s.failTaskNow(ctx, task, err)
+		return s.failTaskNow(ctx, task, err)
 	}
 	if task.StepIndex < 0 || task.StepIndex >= len(details.Document.Steps) {
-		return true, s.failTaskNow(ctx, task, fmt.Errorf("step index %d out of range", task.StepIndex))
+		return s.failTaskNow(ctx, task, fmt.Errorf("step index %d out of range", task.StepIndex))
 	}
 
 	step := details.Document.Steps[task.StepIndex]
 	activity := s.activities[step.Activity]
 	if activity == nil {
-		return true, s.failTaskNow(ctx, task, fmt.Errorf("activity %q is not registered", step.Activity))
+		return s.failTaskNow(ctx, task, fmt.Errorf("activity %q is not registered", step.Activity))
 	}
 	resolvedInput, err := resolveStepInput(step.Input, instance.Context)
 	if err != nil {
-		return true, s.failTaskNow(ctx, task, err)
+		return s.failTaskNow(ctx, task, err)
 	}
 	step.Input = resolvedInput
 	signalSnapshot := signalSnapshotForStep(step, instance.Context)
@@ -166,17 +183,42 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 	})
 
 	if execErr != nil {
-		return true, s.handleTaskFailure(ctx, task, step, execErr)
+		return s.handleTaskFailure(ctx, task, step, execErr)
 	}
 
 	if output.DelayUntil != nil {
-		return true, s.delayTask(ctx, task, step, *output.DelayUntil, output.State)
+		return s.delayTask(ctx, task, step, *output.DelayUntil, output.State)
 	}
 	if output.WaitForSignal != nil {
-		return true, s.waitTaskForSignal(ctx, task, step, *output.WaitForSignal)
+		return s.waitTaskForSignal(ctx, task, step, *output.WaitForSignal)
 	}
 
-	return true, s.completeTask(ctx, task, details, step, output.Output, output.ContextUpdates)
+	return s.completeTask(ctx, task, details, step, output.Output, output.ContextUpdates)
+}
+
+// fenceTaskTx confirms, inside the caller's transaction, that this worker still
+// holds the claim it made on task. A claim is identified by the running status,
+// the lease owner and the attempt counter, which every new claim increments.
+// The guarded UPDATE also takes the row lock, so on PostgreSQL a concurrent
+// cancel or pause is serialized with the result being written.
+// It returns errTaskOwnershipLost when the claim is gone.
+func (s *Service) fenceTaskTx(ctx context.Context, tx *sql.Tx, task WorkflowTask, now time.Time) error {
+	result, err := s.execTxQuery(ctx, tx, `
+		UPDATE workflow_tasks
+		SET updated_at = ?
+		WHERE id = ? AND status = ? AND lease_owner = ? AND attempts = ?
+	`, formatTime(now), task.ID, StatusRunning, task.LeaseOwner, task.Attempts)
+	if err != nil {
+		return fmt.Errorf("verify workflow task ownership: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count workflow task ownership rows: %w", err)
+	}
+	if affected == 0 {
+		return errTaskOwnershipLost
+	}
+	return nil
 }
 
 func (s *Service) applyTaskAction(ctx context.Context, taskID int64, action string) (WorkflowTask, error) {
@@ -340,6 +382,9 @@ func (s *Service) completeTask(ctx context.Context, task WorkflowTask, definitio
 		return fmt.Errorf("begin task completion transaction: %w", err)
 	}
 	defer tx.Rollback()
+	if err := s.fenceTaskTx(ctx, tx, task, time.Now().UTC()); err != nil {
+		return err
+	}
 
 	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
 	if err != nil {
@@ -504,6 +549,9 @@ func (s *Service) delayTask(ctx context.Context, task WorkflowTask, step StepDef
 		return fmt.Errorf("begin task delay transaction: %w", err)
 	}
 	defer tx.Rollback()
+	if err := s.fenceTaskTx(ctx, tx, task, time.Now().UTC()); err != nil {
+		return err
+	}
 
 	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
 	if err != nil {
@@ -576,6 +624,9 @@ func (s *Service) waitTaskForSignal(ctx context.Context, task WorkflowTask, step
 		return fmt.Errorf("begin task wait transaction: %w", err)
 	}
 	defer tx.Rollback()
+	if err := s.fenceTaskTx(ctx, tx, task, time.Now().UTC()); err != nil {
+		return err
+	}
 
 	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
 	if err != nil {
@@ -649,6 +700,9 @@ func (s *Service) handleTaskFailure(ctx context.Context, task WorkflowTask, step
 		return fmt.Errorf("begin task failure transaction: %w", err)
 	}
 	defer tx.Rollback()
+	if err := s.fenceTaskTx(ctx, tx, task, time.Now().UTC()); err != nil {
+		return err
+	}
 
 	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
 	if err != nil {
@@ -783,6 +837,9 @@ func (s *Service) failTaskNow(ctx context.Context, task WorkflowTask, cause erro
 		return fmt.Errorf("begin terminal failure transaction: %w", err)
 	}
 	defer tx.Rollback()
+	if err := s.fenceTaskTx(ctx, tx, task, time.Now().UTC()); err != nil {
+		return err
+	}
 
 	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
 	if err != nil {
