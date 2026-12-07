@@ -230,7 +230,12 @@ expiry, callback scheduling, session and audit expiry), so every value has nine
 fraction digits and text order matches time order. Values written by earlier versions
 in variable-width RFC 3339 still parse; within a single second they may compare out of
 order against new values until rewritten, which only affects rows created before the
-upgrade. Boolean compatibility fields use integers in
+upgrade.
+
+An unparseable task timestamp (`run_at`, `lease_expires_at`) is an error naming the
+task, because those values drive scheduling and are written back by task actions.
+Other unparseable timestamps are shown as the zero time and logged once per distinct
+value. Boolean compatibility fields use integers in
 portable DDL. Structured domain content is stored as JSON text and decoded at service
 boundaries.
 

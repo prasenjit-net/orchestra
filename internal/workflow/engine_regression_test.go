@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -593,5 +594,58 @@ func TestHTTPStepCannotReachBlockedAddresses(t *testing.T) {
 	case <-reached:
 		t.Fatal("a blocked request reached the loopback server")
 	default:
+	}
+}
+
+// R-13: a task whose stored run_at cannot be parsed is reported as an error,
+// and a task action does not rewrite it as the zero time.
+func TestCorruptTaskTimestampIsReportedNotRewritten(t *testing.T) {
+	ctx := context.Background()
+	service := newRegressionTestService(t)
+	run := startTwoStepRun(t, service, "wait-signal")
+	runUntilIdle(t, service, 5) // the first step now waits for a signal
+	taskID := tasksForRun(t, service, run.ID)[0].ID
+
+	if _, err := service.execDBQuery(ctx, `UPDATE workflow_tasks SET run_at = 'not-a-time' WHERE id = ?`, taskID); err != nil {
+		t.Fatalf("corrupt run_at: %v", err)
+	}
+
+	if _, err := service.GetTask(ctx, taskID); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("task %d run_at", taskID)) {
+		t.Fatalf("expected GetTask to report the bad run_at for task %d, got %v", taskID, err)
+	}
+	if _, err := service.CancelTask(ctx, taskID); err == nil {
+		t.Fatal("expected CancelTask to refuse a task with an unreadable run_at")
+	}
+	var stored string
+	if err := service.queryRowDB(ctx, `SELECT run_at FROM workflow_tasks WHERE id = ?`, taskID).Scan(&stored); err != nil {
+		t.Fatalf("read run_at: %v", err)
+	}
+	if stored != "not-a-time" {
+		t.Fatalf("expected run_at to be left untouched, got %q", stored)
+	}
+}
+
+// R-13: display-only timestamps that cannot be parsed are logged once per
+// value instead of silently becoming the zero time; empty values stay quiet.
+func TestMustParseTimeLogsBadValuesOnce(t *testing.T) {
+	var logged strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	bad := "garbage-" + t.Name()
+	for i := 0; i < 3; i++ {
+		if got := mustParseTime(bad); !got.IsZero() {
+			t.Fatalf("expected the zero time for an unparseable value, got %v", got)
+		}
+	}
+	if got := mustParseTime(""); !got.IsZero() {
+		t.Fatalf("expected the zero time for an empty value, got %v", got)
+	}
+	if count := strings.Count(logged.String(), "unparseable timestamp"); count != 1 {
+		t.Fatalf("expected exactly one warning, got %d:\n%s", count, logged.String())
+	}
+	if !strings.Contains(logged.String(), bad) {
+		t.Fatalf("expected the warning to include the bad value, got:\n%s", logged.String())
 	}
 }

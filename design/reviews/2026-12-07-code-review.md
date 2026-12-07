@@ -307,7 +307,8 @@ by under a second, and ordering can be wrong.
 a task look immediately runnable or expired.
 
 **Fix.**
-- [ ] Return or log the error; at minimum, log once per bad value with the row ID.
+- [x] Return or log the error; at minimum, log once per bad value with the row ID.
+      (Task scheduling timestamps now fail with the task ID; display-only ones are logged once.)
 
 ---
 

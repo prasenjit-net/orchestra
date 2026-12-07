@@ -1319,11 +1319,20 @@ func scanWorkflowTask(scanner interface{ Scan(...any) error }) (WorkflowTask, er
 	); err != nil {
 		return WorkflowTask{}, fmt.Errorf("scan workflow task: %w", err)
 	}
-	task.RunAt = mustParseTime(runAt)
+	// Task timestamps drive scheduling and are written back by task actions,
+	// so an unparseable value is an error: silently using the zero time would
+	// make the task immediately due or rewrite run_at as year 1.
+	var err error
+	if task.RunAt, err = parseStoredTime(runAt); err != nil {
+		return WorkflowTask{}, fmt.Errorf("scan workflow task %d run_at: %w", task.ID, err)
+	}
 	task.LastError = lastError.String
 	task.LeaseOwner = leaseOwner.String
-	if leaseExpires.Valid {
-		parsed := mustParseTime(leaseExpires.String)
+	if leaseExpires.Valid && leaseExpires.String != "" {
+		parsed, err := parseStoredTime(leaseExpires.String)
+		if err != nil {
+			return WorkflowTask{}, fmt.Errorf("scan workflow task %d lease_expires_at: %w", task.ID, err)
+		}
 		task.LeaseExpiresAt = &parsed
 	}
 	task.State = json.RawMessage(state.String)
