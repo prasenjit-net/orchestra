@@ -876,11 +876,15 @@ func (s *Service) claimNextTask(ctx context.Context) (WorkflowTask, bool, error)
 	}
 
 	leaseExpiresAt := now.Add(s.cfg.LeaseDuration)
+	// The claim must accept every status the SELECT above can return. A waiting
+	// task becomes runnable when its signal timeout passes; if the claim only
+	// matched pending rows it would be selected first on every poll and never
+	// claimed, which would stop the queue (review item R-01).
 	result, err := s.execTxQuery(ctx, tx, `
 		UPDATE workflow_tasks
 		SET status = ?, attempts = attempts + 1, lease_owner = ?, lease_expires_at = ?, executed_by = ?, updated_at = ?
-		WHERE id = ? AND status = ?
-	`, StatusRunning, s.workerID, formatTime(leaseExpiresAt), s.workerID, formatTime(now), task.ID, StatusPending)
+		WHERE id = ? AND status IN (?, ?)
+	`, StatusRunning, s.workerID, formatTime(leaseExpiresAt), s.workerID, formatTime(now), task.ID, StatusPending, StatusWaiting)
 	if err != nil {
 		return WorkflowTask{}, false, fmt.Errorf("claim workflow task: %w", err)
 	}
