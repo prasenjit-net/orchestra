@@ -31,7 +31,7 @@ reference, and update any affected design document in the same change.
 | R-04 | `node.maxConcurrentTasks` is ignored; worker is serial | High | Code reading | Fixed (#14) |
 | R-05 | Callback delivery is not durable | Medium | Code reading | Fixed (#15) |
 | R-06 | PostgreSQL event-sequence race | Medium | Verified | Fixed (#17) |
-| R-07 | WebSocket dropped every 30 s by API timeout middleware | Medium | Code reading | Open |
+| R-07 | WebSocket dropped every 30 s by API timeout middleware | Medium | Verified | Open |
 | R-08 | Slow AI endpoints exceed server `WriteTimeout` | Medium | Suspected | Open |
 | R-09 | Live events do not cross nodes; UI shows stale data | Medium | Code reading | Open |
 | R-10 | `http-request` activity allows requests to internal networks | Medium | Code reading | Open |
@@ -196,8 +196,11 @@ router); `internal/api/handler_stream.go` uses `r.Context()`.
 browser reconnects roughly every 30 s. Events published during each reconnect are lost.
 
 **Fix.**
-- [ ] Apply the timeout middleware to REST routes only; mount `/ws` outside it.
-- [ ] Check that the `http.Server` `WriteTimeout` does not affect the hijacked connection either.
+- [x] Apply the timeout middleware to REST routes only; mount `/ws` outside it.
+      (Done by exempting WebSocket upgrades inside the middleware.)
+- [x] Check that the `http.Server` `WriteTimeout` does not affect the hijacked connection either.
+      (Checked: current net/http clears deadlines on hijack; the handler also clears them
+      explicitly, since the `http.Hijacker` contract leaves that to the caller.)
 
 ---
 

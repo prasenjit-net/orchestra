@@ -12,6 +12,7 @@ Orchestra exposes three route families:
 
 All API responses are JSON except the WebSocket upgrade. Server middleware limits
 request bodies to 4 MiB and protected API routers add a 30-second request timeout.
+WebSocket upgrades are exempt from that timeout, so the live stream stays open.
 
 ## Public operator routes
 
@@ -128,7 +129,10 @@ or downstream failures are not exposed with credentials.
 ## WebSocket protocol
 
 `GET /api/ws` requires `operation.read` and an authenticated browser session. The
-server subscribes the connection to the process-local live bus and sends JSON events:
+server subscribes the connection to the process-local live bus and sends JSON events.
+The connection is not bound by the API request timeout or the server read/write
+timeouts; each write to the client has its own 10-second timeout, and the server sends
+a `heartbeat` event every 30 seconds:
 
 ```json
 {

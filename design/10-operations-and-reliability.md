@@ -124,7 +124,8 @@ Important controls and limits:
 | Activity HTTP response | 1 MiB |
 | MCP SSE line buffer | 1 MiB |
 | Script source/output/steps | Configurable, defaults 16 KiB/256 KiB/25,000 |
-| API request timeout | 30 seconds at `/api` router |
+| API request timeout | 30 seconds at `/api` router (WebSocket stream exempt) |
+| Live-stream write timeout | 10 seconds per event |
 | AI HTTP request | Provider client timeout |
 | Concurrent tasks per worker process | `node.maxConcurrentTasks` (default 4) |
 | SQLite connections | 1 |

@@ -3,6 +3,7 @@ package api
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -26,11 +27,18 @@ type RouterOptions struct {
 	Auth           *auth.Service
 	RestartCh      chan struct{}
 	ConfigEditable bool
+	// RequestTimeout bounds ordinary API requests. Zero means 30 seconds.
+	// WebSocket upgrades are exempt.
+	RequestTimeout time.Duration
 }
 
 func NewRouter(cfg config.Config, logger *slog.Logger, build version.Info, options RouterOptions) http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.Timeout(30 * time.Second))
+	requestTimeout := options.RequestTimeout
+	if requestTimeout <= 0 {
+		requestTimeout = 30 * time.Second
+	}
+	r.Use(timeoutExceptWebSocket(requestTimeout))
 
 	h := NewHandler(cfg, build, options.Live, options.Workflow, options.Auth, options.RestartCh, options.ConfigEditable)
 
@@ -97,6 +105,27 @@ func NewRouter(cfg config.Config, logger *slog.Logger, build version.Info, optio
 
 	logger.Debug("api router initialized")
 	return r
+}
+
+// timeoutExceptWebSocket applies chi's request timeout to ordinary requests.
+// WebSocket upgrades are long-lived streams; under the timeout their context
+// would be canceled and the stream closed when it expired.
+func timeoutExceptWebSocket(timeout time.Duration) func(http.Handler) http.Handler {
+	withTimeout := middleware.Timeout(timeout)
+	return func(next http.Handler) http.Handler {
+		timed := withTimeout(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isWebSocketUpgrade(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			timed.ServeHTTP(w, r)
+		})
+	}
+}
+
+func isWebSocketUpgrade(r *http.Request) bool {
+	return strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 }
 
 type workflowTaskAction func(http.ResponseWriter, *http.Request, int64)

@@ -21,7 +21,7 @@ import (
 	"github.com/prasenjit-net/orchestra/internal/workflow"
 )
 
-func newAuthenticatedTestRouter(t *testing.T, cfg config.Config, live *livebus.Bus, service *workflow.Service) (http.Handler, func(*http.Request)) {
+func newAuthenticatedTestRouter(t *testing.T, cfg config.Config, live *livebus.Bus, service *workflow.Service, configure ...func(*RouterOptions)) (http.Handler, func(*http.Request)) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	db, dialect, err := appdb.Open(context.Background(), cfg.Workflow)
@@ -45,7 +45,11 @@ func newAuthenticatedTestRouter(t *testing.T, cfg config.Config, live *livebus.B
 	if err != nil {
 		t.Fatalf("complete auth test password change: %v", err)
 	}
-	router := NewRouter(cfg, logger, version.Current(), RouterOptions{Live: live, Workflow: service, Auth: identity})
+	options := RouterOptions{Live: live, Workflow: service, Auth: identity}
+	for _, apply := range configure {
+		apply(&options)
+	}
+	router := NewRouter(cfg, logger, version.Current(), options)
 	authorize := func(req *http.Request) {
 		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
 		if isUnsafeMethod(req.Method) {
