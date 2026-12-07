@@ -25,7 +25,7 @@ reference, and update any affected design document in the same change.
 
 | ID | Title | Severity | Evidence | Status |
 |---|---|---|---|---|
-| R-01 | Timed-out signal wait stalls the whole task queue | Critical | Verified | Open |
+| R-01 | Timed-out signal wait stalls the whole task queue | Critical | Verified | Fixed (#11) |
 | R-02 | Cancel during step execution is overwritten | High | Verified | Open |
 | R-03 | Leases are never renewed; long steps can run twice | High | Code reading | Open |
 | R-04 | `node.maxConcurrentTasks` is ignored; worker is serial | High | Code reading | Open |
@@ -46,7 +46,7 @@ reference, and update any affected design document in the same change.
 
 ### R-01 — Timed-out signal wait stalls the whole task queue
 
-- [ ] **R-01** · Critical · Verified
+- [x] **R-01** · Critical · Verified · Fixed in #11
 
 **Where:** `internal/workflow/service_tasks.go`, `claimNextTask`.
 
@@ -62,9 +62,9 @@ run never fails, and every other run stays `running`. During review, an unrelate
 `noop` workflow never completed.
 
 **Fix.**
-- [ ] Allow both statuses in the claim update: `WHERE id = ? AND status IN ('pending','waiting')`
+- [x] Allow both statuses in the claim update: `WHERE id = ? AND status IN ('pending','waiting')`
       (or sweep expired waiting tasks back to `pending` before claiming).
-- [ ] Add a regression test: wait-signal with a 1 s timeout, let it expire, start an
+- [x] Add a regression test: wait-signal with a 1 s timeout, let it expire, start an
       unrelated workflow, and assert that both reach a terminal state (`failed` / `completed`).
 
 **Done when:** an expired signal wait fails its own run and no longer blocks other runs.
