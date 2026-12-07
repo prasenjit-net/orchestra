@@ -12,7 +12,11 @@ Orchestra exposes three route families:
 
 All API responses are JSON except the WebSocket upgrade. Server middleware limits
 request bodies to 4 MiB and protected API routers add a 30-second request timeout.
-WebSocket upgrades are exempt from that timeout, so the live stream stays open.
+WebSocket upgrades are exempt from that timeout, so the live stream stays open. Routes
+that wait on an AI provider or MCP server (`POST /api/ai/enhance-prompt`,
+`POST /api/ai/script-assist`, `POST /api/mcp-servers/{id}/explore`) get a 3-minute
+budget instead, and their connection write deadline is extended past
+`server.writeTimeout` so the response can still be sent.
 
 ## Public operator routes
 

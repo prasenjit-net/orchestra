@@ -32,7 +32,7 @@ reference, and update any affected design document in the same change.
 | R-05 | Callback delivery is not durable | Medium | Code reading | Fixed (#15) |
 | R-06 | PostgreSQL event-sequence race | Medium | Verified | Fixed (#17) |
 | R-07 | WebSocket dropped every 30 s by API timeout middleware | Medium | Verified | Fixed (#18) |
-| R-08 | Slow AI endpoints exceed server `WriteTimeout` | Medium | Suspected | Open |
+| R-08 | Slow AI endpoints exceed server `WriteTimeout` | Medium | Verified | Open |
 | R-09 | Live events do not cross nodes; UI shows stale data | Medium | Code reading | Open |
 | R-10 | `http-request` activity allows requests to internal networks | Medium | Code reading | Open |
 | R-11 | `workflow.scriptEnabled` has no effect | Low | Code reading | Open |
@@ -206,7 +206,8 @@ browser reconnects roughly every 30 s. Events published during each reconnect ar
 
 ### R-08 — Slow AI endpoints exceed server `WriteTimeout`
 
-- [ ] **R-08** · Medium · Suspected
+- [ ] **R-08** · Medium · Verified (a slow provider got 502 `context deadline exceeded` from the
+      request timeout; with only that fixed, the server write timeout cut the response with EOF)
 
 **Where:** `cmd/app/serve.go` (`WriteTimeout` = `server.writeTimeout`, default 15 s);
 `/api/ai/enhance-prompt`, `/api/ai/script-assist`, `/api/mcp-servers/{id}/explore`.
@@ -216,9 +217,9 @@ browser reconnects roughly every 30 s. Events published during each reconnect ar
 connection reset.
 
 **Fix.**
-- [ ] Give long-running endpoints their own timeout via `http.ResponseController.SetWriteDeadline`,
-      or run them as async jobs.
-- [ ] Align the documented timeouts.
+- [x] Give long-running endpoints their own timeout via `http.ResponseController.SetWriteDeadline`,
+      or run them as async jobs. (Own route group: 3-minute timeout plus extended write deadline.)
+- [x] Align the documented timeouts.
 
 ---
 
