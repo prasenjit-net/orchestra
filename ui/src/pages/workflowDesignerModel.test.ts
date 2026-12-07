@@ -23,6 +23,7 @@ import {
   schemaMappingFields,
   schemaPropertyNames,
   startNodeID,
+  textValue,
   toStepID,
   upsertInputRow,
   validateStepName,
@@ -365,5 +366,22 @@ describe('optionalBackoffFields', () => {
       maxBackoffSeconds: 90,
       jitter: true,
     })
+  })
+})
+
+describe('textValue', () => {
+  it('renders unknown input values as editable text', () => {
+    expect(textValue('plain')).toBe('plain')
+    expect(textValue(42)).toBe('42')
+    expect(textValue(false)).toBe('false')
+    expect(textValue({ a: 1 })).toBe('{"a":1}')
+    expect(textValue(['x'])).toBe('["x"]')
+  })
+
+  it('uses the fallback only for missing values', () => {
+    expect(textValue(undefined)).toBe('')
+    expect(textValue(null, 'eq')).toBe('eq')
+    expect(textValue('', 'eq')).toBe('')
+    expect(textValue(0, 'eq')).toBe('0')
   })
 })

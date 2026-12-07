@@ -411,6 +411,15 @@ export function activityDisplayName(activity: Pick<WorkflowActivity, 'name' | 'd
   return activity.displayName?.trim() || formatCategory(activity.name)
 }
 
+/**
+ * Text for showing an unknown input value in a form field: strings as-is,
+ * numbers and booleans via String(), objects and arrays as JSON, and
+ * fallback for undefined or null.
+ */
+export function textValue(value: unknown, fallback = ''): string {
+  return value === undefined || value === null ? fallback : stringifyValue(value)
+}
+
 function stringifyValue(value: unknown) {
   if (value === undefined || value === null) {
     return ''
