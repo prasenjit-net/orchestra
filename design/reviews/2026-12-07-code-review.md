@@ -37,7 +37,7 @@ reference, and update any affected design document in the same change.
 | R-10 | `http-request` activity allows requests to internal networks | Medium | Code reading | Fixed (#21) |
 | R-11 | `workflow.scriptEnabled` has no effect | Low | Code reading | Fixed (#22) |
 | R-12 | Timestamps stored as non-sortable text | Low | Code reading | Fixed (#23) |
-| R-13 | `mustParseTime` hides parse errors | Low | Code reading | Open |
+| R-13 | `mustParseTime` hides parse errors | Low | Code reading | Fixed (#24) |
 | I-01 … I-07 | Improvements | — | — | Open |
 
 ---
@@ -299,7 +299,7 @@ by under a second, and ordering can be wrong.
 
 ### R-13 — `mustParseTime` hides parse errors
 
-- [ ] **R-13** · Low · Code reading
+- [x] **R-13** · Low · Code reading · Fixed in #24
 
 **Where:** `internal/workflow/service_util.go`.
 
