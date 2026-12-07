@@ -5,7 +5,8 @@ import ScriptAssistModal from '../ScriptAssistModal'
 import { agentsApi, scriptsApi } from '../../services/api'
 import type { Agent, Script } from '../../types'
 import ContextExpressionPicker, { type MappingField, type PrecedingStep } from '../ContextExpressionPicker'
-import { buildInputPayload, findInputRowValue, formatStringListValue, formatStructuredEditorValue, makeID, makeInputRow, parseValue, toStepID, upsertInputRow, type ActivityFlowNode, type ActivityNodeData, type ContextReference } from '../../pages/workflowDesignerModel'
+import { useFieldId } from './useFieldId'
+import { buildInputPayload, findInputRowValue, formatStringListValue, formatStructuredEditorValue, makeID, makeInputRow, parseValue, textValue, toStepID, upsertInputRow, type ActivityFlowNode, type ActivityNodeData, type ContextReference, type InputRow } from '../../pages/workflowDesignerModel'
 
 function ScriptActivityFields({
   node,
@@ -18,6 +19,7 @@ function ScriptActivityFields({
   setField: (key: string, value: string, options?: { removeWhenBlank?: boolean }) => void
   onUpdate: (updater: (data: ActivityNodeData) => ActivityNodeData) => void
 }>) {
+  const fieldId = useFieldId()
   const [savedMode, setSavedMode] = useState(() => Boolean(findInputRowValue(node.data.inputRows, 'scriptId')))
   const [showAssist, setShowAssist] = useState(false)
 
@@ -79,8 +81,9 @@ function ScriptActivityFields({
       {savedMode ? (
         <>
           <div>
-            <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Script</label>
+            <label htmlFor={fieldId('script')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Script</label>
             <select
+              id={fieldId('script')}
               value={findInputRowValue(node.data.inputRows, 'scriptId')}
               onChange={(event) => {
                 const s = scripts.find((sc) => sc.id === event.target.value)
@@ -98,10 +101,11 @@ function ScriptActivityFields({
           </div>
           {selectedScript ? (
             <div>
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">
+              <label htmlFor={fieldId('source-preview-read-only-edit-on-scripts')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">
                 Source preview (read-only — edit on Scripts page)
               </label>
               <textarea
+                id={fieldId('source-preview-read-only-edit-on-scripts')}
                 readOnly
                 rows={10}
                 value={selectedScript.source}
@@ -111,8 +115,9 @@ function ScriptActivityFields({
           ) : null}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Timeout ms override</label>
+              <label htmlFor={fieldId('timeout-ms-override')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Timeout ms override</label>
               <input
+                id={fieldId('timeout-ms-override')}
                 type="number"
                 min={1}
                 value={findInputRowValue(node.data.inputRows, 'timeoutMs')}
@@ -122,8 +127,9 @@ function ScriptActivityFields({
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Exports override</label>
+              <label htmlFor={fieldId('exports-override')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Exports override</label>
               <input
+                id={fieldId('exports-override')}
                 value={formatStringListValue((payload as Record<string, unknown>).exports)}
                 onChange={(event) =>
                   setField(
@@ -147,8 +153,9 @@ function ScriptActivityFields({
         <>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Language</label>
+              <label htmlFor={fieldId('language')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Language</label>
               <input
+                id={fieldId('language')}
                 value={findInputRowValue(node.data.inputRows, 'language') || 'starlark'}
                 onChange={(event) => setField('language', event.target.value || 'starlark')}
                 placeholder="starlark"
@@ -156,8 +163,9 @@ function ScriptActivityFields({
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Timeout ms</label>
+              <label htmlFor={fieldId('timeout-ms')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Timeout ms</label>
               <input
+                id={fieldId('timeout-ms')}
                 type="number"
                 min={1}
                 value={findInputRowValue(node.data.inputRows, 'timeoutMs')}
@@ -168,8 +176,9 @@ function ScriptActivityFields({
             </div>
           </div>
           <div>
-            <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Exports</label>
+            <label htmlFor={fieldId('exports')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Exports</label>
             <input
+              id={fieldId('exports')}
               value={formatStringListValue((payload as Record<string, unknown>).exports)}
               onChange={(event) =>
                 setField(
@@ -189,7 +198,7 @@ function ScriptActivityFields({
           </div>
           <div>
             <div className="mb-1.5 flex items-center justify-between gap-2">
-              <label className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Script</label>
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Script</span>
               <button
                 type="button"
                 onClick={() => setShowAssist(true)}
@@ -201,7 +210,7 @@ function ScriptActivityFields({
             </div>
             <textarea
               rows={10}
-              value={String((payload as Record<string, unknown>).script ?? '')}
+              value={textValue((payload as Record<string, unknown>).script)}
               onChange={(event) => setField('script', event.target.value)}
               placeholder={'result = {"message": strings.upper(input["name"])}'}
               className="w-full rounded-lg border border-gray-200 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-100 outline-none transition-colors focus:border-primary-500 dark:border-slate-700"
@@ -212,7 +221,7 @@ function ScriptActivityFields({
           </div>
           {showAssist && (
             <ScriptAssistModal
-              currentScript={String((payload as Record<string, unknown>).script ?? '')}
+              currentScript={textValue((payload as Record<string, unknown>).script)}
               onApply={(script) => { setField('script', script); setShowAssist(false) }}
               onClose={() => setShowAssist(false)}
             />
@@ -220,8 +229,9 @@ function ScriptActivityFields({
         </>
       )}
       <div>
-        <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Data JSON</label>
+        <label htmlFor={fieldId('data-json')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Data JSON</label>
         <textarea
+          id={fieldId('data-json')}
           rows={4}
           value={formatStructuredEditorValue((payload as Record<string, unknown>).data)}
           onChange={(event) => setField('data', event.target.value, { removeWhenBlank: true })}
@@ -244,6 +254,7 @@ function AgentActivityFields({
   setField: (key: string, value: string, options?: { removeWhenBlank?: boolean }) => void
   onUpdate: (updater: (data: ActivityNodeData) => ActivityNodeData) => void
 }>) {
+  const fieldId = useFieldId()
   const agentsQuery = useQuery({
     queryKey: ['agents'],
     queryFn: agentsApi.list,
@@ -263,8 +274,9 @@ function AgentActivityFields({
   return (
     <div className="space-y-3">
       <div>
-        <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Agent</label>
+        <label htmlFor={fieldId('agent')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Agent</label>
         <select
+          id={fieldId('agent')}
           value={selectedAgentId}
           onChange={(event) => {
             const a = agents.find((ag) => ag.id === event.target.value)
@@ -289,10 +301,11 @@ function AgentActivityFields({
         </div>
       ) : null}
       <div>
-        <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Prompt</label>
+        <label htmlFor={fieldId('prompt')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Prompt</label>
         <textarea
+          id={fieldId('prompt')}
           rows={4}
-          value={String((payload as Record<string, unknown>).prompt ?? '')}
+          value={textValue((payload as Record<string, unknown>).prompt)}
           onChange={(event) => setField('prompt', event.target.value)}
           placeholder="Summarize the following: {{.data.text}}"
           className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none transition-colors focus:border-primary-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -300,8 +313,9 @@ function AgentActivityFields({
         <p className="mt-1 text-[11px] text-gray-400 dark:text-slate-500">Go template — mapped activity input is available as <span className="font-mono">.</span></p>
       </div>
       <div>
-        <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Messages (conversation history JSON)</label>
+        <label htmlFor={fieldId('messages-conversation-history-json')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Messages (conversation history JSON)</label>
         <textarea
+          id={fieldId('messages-conversation-history-json')}
           rows={4}
           value={formatStructuredEditorValue((payload as Record<string, unknown>).messages)}
           onChange={(event) => setField('messages', event.target.value, { removeWhenBlank: true })}
@@ -311,8 +325,9 @@ function AgentActivityFields({
         <p className="mt-1 text-[11px] text-gray-400 dark:text-slate-500">Optional prior turns injected before the prompt. Leave blank for single-turn.</p>
       </div>
       <div>
-        <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Data JSON</label>
+        <label htmlFor={fieldId('data-json')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Data JSON</label>
         <textarea
+          id={fieldId('data-json')}
           rows={3}
           value={formatStructuredEditorValue((payload as Record<string, unknown>).data)}
           onChange={(event) => setField('data', event.target.value, { removeWhenBlank: true })}
@@ -332,23 +347,24 @@ function BranchActivityFields({
   stepNames,
   precedingSteps,
   onUpdate,
-}: {
+}: Readonly<{
   node: ActivityFlowNode
   inputFields: MappingField[]
   stepNames: string[]
   precedingSteps: PrecedingStep[]
   onUpdate: (updater: (data: ActivityNodeData) => ActivityNodeData) => void
-}) {
+}>) {
+  const fieldId = useFieldId()
   const raw = buildInputPayload(node.data.inputRows)
   const rawCases = Array.isArray((raw as Record<string, unknown>).cases) ? ((raw as Record<string, unknown>).cases as Record<string, unknown>[]) : []
   const [cases, setCases] = useState<BranchCase[]>(() =>
     rawCases.map((c) => ({
       id: makeID('case'),
-      label: String(c.label ?? ''),
-      path: String(c.path ?? ''),
-      operator: String(c.operator ?? 'eq'),
-      value: String(c.value ?? ''),
-      target: String(c.target ?? ''),
+      label: textValue(c.label),
+      path: textValue(c.path),
+      operator: textValue(c.operator, 'eq'),
+      value: textValue(c.value),
+      target: textValue(c.target),
     })),
   )
 
@@ -377,8 +393,9 @@ function BranchActivityFields({
         <div key={c.id} className="rounded-lg border border-gray-200 p-3 dark:border-slate-700 space-y-2">
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-gray-400 dark:text-slate-500">Label</label>
+              <label htmlFor={fieldId(`${c.id}-label`)} className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-gray-400 dark:text-slate-500">Label</label>
               <input
+                id={fieldId(`${c.id}-label`)}
                 value={c.label}
                 onChange={(e) => updateCase(c.id, { label: e.target.value })}
                 placeholder="approved"
@@ -386,8 +403,9 @@ function BranchActivityFields({
               />
             </div>
             <div>
-              <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-gray-400 dark:text-slate-500">Target step</label>
+              <label htmlFor={fieldId(`${c.id}-target-step`)} className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-gray-400 dark:text-slate-500">Target step</label>
               <select
+                id={fieldId(`${c.id}-target-step`)}
                 value={c.target}
                 onChange={(e) => updateCase(c.id, { target: e.target.value })}
                 className="w-full rounded border border-gray-200 bg-white px-2 py-1.5 text-sm text-gray-900 outline-none focus:border-primary-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -399,9 +417,10 @@ function BranchActivityFields({
           </div>
           <div className="grid grid-cols-[minmax(0,1fr)_120px_minmax(0,0.8fr)_auto] gap-2 items-end">
             <div>
-              <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-gray-400 dark:text-slate-500">Path</label>
+              <label htmlFor={fieldId(`${c.id}-path`)} className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-gray-400 dark:text-slate-500">Path</label>
               <div className="flex gap-1">
                 <input
+                  id={fieldId(`${c.id}-path`)}
                   value={c.path}
                   onChange={(e) => updateCase(c.id, { path: e.target.value })}
                   placeholder="steps.prev.status"
@@ -415,8 +434,9 @@ function BranchActivityFields({
               </div>
             </div>
             <div>
-              <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-gray-400 dark:text-slate-500">Operator</label>
+              <label htmlFor={fieldId(`${c.id}-operator`)} className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-gray-400 dark:text-slate-500">Operator</label>
               <select
+                id={fieldId(`${c.id}-operator`)}
                 value={c.operator}
                 onChange={(e) => updateCase(c.id, { operator: e.target.value })}
                 className="w-full rounded border border-gray-200 bg-white px-2 py-1.5 text-sm text-gray-900 outline-none focus:border-primary-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -425,8 +445,9 @@ function BranchActivityFields({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-gray-400 dark:text-slate-500">Value</label>
+              <label htmlFor={fieldId(`${c.id}-value`)} className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-gray-400 dark:text-slate-500">Value</label>
               <input
+                id={fieldId(`${c.id}-value`)}
                 value={c.value}
                 onChange={(e) => updateCase(c.id, { value: e.target.value })}
                 placeholder="200"
@@ -464,7 +485,7 @@ export default function ActivityPropertiesModal({
   onClose,
   onDelete,
   onUpdate,
-}: {
+}: Readonly<{
   node: ActivityFlowNode
   contextReferences: ContextReference[]
   inputFields: MappingField[]
@@ -473,7 +494,18 @@ export default function ActivityPropertiesModal({
   onClose: () => void
   onDelete: () => void
   onUpdate: (updater: (data: ActivityNodeData) => ActivityNodeData) => void
-}) {
+}>) {
+  const fieldId = useFieldId()
+  const updateInputRow = (rowId: string, patch: Partial<InputRow>) =>
+    onUpdate((data) => ({
+      ...data,
+      inputRows: data.inputRows.map((inputRow) => (inputRow.id === rowId ? { ...inputRow, ...patch } : inputRow)),
+    }))
+  const removeInputRow = (rowId: string) =>
+    onUpdate((data) => ({
+      ...data,
+      inputRows: data.inputRows.length === 1 ? [makeInputRow()] : data.inputRows.filter((inputRow) => inputRow.id !== rowId),
+    }))
   const payload = buildInputPayload(node.data.inputRows)
   const [copiedTemplate, setCopiedTemplate] = useState<string | null>(null)
   const [isContextExpanded, setIsContextExpanded] = useState(false)
@@ -497,7 +529,7 @@ export default function ActivityPropertiesModal({
   const renderGenericRows = () => (
     <div>
       <div className="mb-2 flex items-center justify-between gap-2">
-        <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Input fields</label>
+        <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Input fields</span>
         <button
           type="button"
           onClick={() =>
@@ -516,50 +548,24 @@ export default function ActivityPropertiesModal({
           <div key={row.id} className="grid grid-cols-[0.9fr_1fr_auto_auto] gap-2">
             <input
               value={row.key}
-              onChange={(event) =>
-                onUpdate((data) => ({
-                  ...data,
-                  inputRows: data.inputRows.map((inputRow) =>
-                    inputRow.id === row.id ? { ...inputRow, key: event.target.value } : inputRow,
-                  ),
-                }))
-              }
+              onChange={(event) => updateInputRow(row.id, { key: event.target.value })}
               placeholder="field"
               className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 outline-none transition-colors focus:border-primary-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
             <input
               value={row.value}
-              onChange={(event) =>
-                onUpdate((data) => ({
-                  ...data,
-                  inputRows: data.inputRows.map((inputRow) =>
-                    inputRow.id === row.id ? { ...inputRow, value: event.target.value } : inputRow,
-                  ),
-                }))
-              }
+              onChange={(event) => updateInputRow(row.id, { value: event.target.value })}
               placeholder="value"
               className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 outline-none transition-colors focus:border-primary-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
             <ContextExpressionPicker
               inputFields={inputFields}
               precedingSteps={precedingSteps}
-              onSelect={(expr) =>
-                onUpdate((data) => ({
-                  ...data,
-                  inputRows: data.inputRows.map((inputRow) =>
-                    inputRow.id === row.id ? { ...inputRow, value: expr } : inputRow,
-                  ),
-                }))
-              }
+              onSelect={(expr) => updateInputRow(row.id, { value: expr })}
             />
             <button
               type="button"
-              onClick={() =>
-                onUpdate((data) => ({
-                  ...data,
-                  inputRows: data.inputRows.length === 1 ? [makeInputRow()] : data.inputRows.filter((inputRow) => inputRow.id !== row.id),
-                }))
-              }
+              onClick={() => removeInputRow(row.id)}
               className="rounded-lg border border-gray-200 px-2 py-2 text-[10px] font-semibold uppercase tracking-wide text-gray-700 transition-colors hover:bg-gray-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               Remove
@@ -579,8 +585,9 @@ export default function ActivityPropertiesModal({
         return (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div className="md:col-span-2">
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Message</label>
+              <label htmlFor={fieldId('message')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Message</label>
               <input
+                id={fieldId('message')}
                 value={findInputRowValue(node.data.inputRows, 'message')}
                 onChange={(event) => setField('message', event.target.value)}
                 placeholder="Workflow started"
@@ -588,8 +595,9 @@ export default function ActivityPropertiesModal({
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Level</label>
+              <label htmlFor={fieldId('level')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Level</label>
               <select
+                id={fieldId('level')}
                 value={findInputRowValue(node.data.inputRows, 'level') || 'info'}
                 onChange={(event) => setField('level', event.target.value)}
                 className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none transition-colors focus:border-primary-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -605,8 +613,9 @@ export default function ActivityPropertiesModal({
       case 'noop':
         return (
           <div>
-            <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Note</label>
+            <label htmlFor={fieldId('note')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Note</label>
             <input
+              id={fieldId('note')}
               value={findInputRowValue(node.data.inputRows, 'note')}
               onChange={(event) => setField('note', event.target.value, { removeWhenBlank: true })}
               placeholder="Optional note"
@@ -617,8 +626,9 @@ export default function ActivityPropertiesModal({
       case 'fail':
         return (
           <div>
-            <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Failure message</label>
+            <label htmlFor={fieldId('failure-message')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Failure message</label>
             <input
+              id={fieldId('failure-message')}
               value={findInputRowValue(node.data.inputRows, 'message')}
               onChange={(event) => setField('message', event.target.value)}
               placeholder="Something failed"
@@ -630,8 +640,9 @@ export default function ActivityPropertiesModal({
         return (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Duration seconds</label>
+              <label htmlFor={fieldId('duration-seconds')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Duration seconds</label>
               <input
+                id={fieldId('duration-seconds')}
                 type="number"
                 min={0}
                 value={findInputRowValue(node.data.inputRows, 'durationSeconds')}
@@ -641,8 +652,9 @@ export default function ActivityPropertiesModal({
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Wait until</label>
+              <label htmlFor={fieldId('wait-until')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Wait until</label>
               <input
+                id={fieldId('wait-until')}
                 value={findInputRowValue(node.data.inputRows, 'until')}
                 onChange={(event) => setField('until', event.target.value, { removeWhenBlank: true })}
                 placeholder="2026-05-22T12:00:00Z"
@@ -659,8 +671,9 @@ export default function ActivityPropertiesModal({
           <div className="space-y-3">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-[140px_minmax(0,1fr)]">
               <div>
-                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Method</label>
+                <label htmlFor={fieldId('method')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Method</label>
                 <select
+                  id={fieldId('method')}
                   value={findInputRowValue(node.data.inputRows, 'method') || 'GET'}
                   onChange={(event) => setField('method', event.target.value)}
                   className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none transition-colors focus:border-primary-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -673,8 +686,9 @@ export default function ActivityPropertiesModal({
                 </select>
               </div>
               <div>
-                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">URL</label>
+                <label htmlFor={fieldId('url')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">URL</label>
                 <input
+                  id={fieldId('url')}
                   value={findInputRowValue(node.data.inputRows, 'url')}
                   onChange={(event) => setField('url', event.target.value)}
                   placeholder="https://api.example.com/resource"
@@ -684,8 +698,9 @@ export default function ActivityPropertiesModal({
             </div>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <div>
-                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Timeout seconds</label>
+                <label htmlFor={fieldId('timeout-seconds')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Timeout seconds</label>
                 <input
+                  id={fieldId('timeout-seconds')}
                   type="number"
                   min={0}
                   value={findInputRowValue(node.data.inputRows, 'timeoutSeconds')}
@@ -695,8 +710,9 @@ export default function ActivityPropertiesModal({
                 />
               </div>
               <div>
-                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Expected status</label>
+                <label htmlFor={fieldId('expected-status')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Expected status</label>
                 <input
+                  id={fieldId('expected-status')}
                   type="number"
                   min={100}
                   max={599}
@@ -708,8 +724,9 @@ export default function ActivityPropertiesModal({
               </div>
             </div>
             <div>
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Headers JSON</label>
+              <label htmlFor={fieldId('headers-json')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Headers JSON</label>
               <textarea
+                id={fieldId('headers-json')}
                 rows={5}
                 value={formatStructuredEditorValue((payload as Record<string, unknown>).headers)}
                 onChange={(event) => setField('headers', event.target.value, { removeWhenBlank: true })}
@@ -718,8 +735,9 @@ export default function ActivityPropertiesModal({
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Body</label>
+              <label htmlFor={fieldId('body')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Body</label>
               <textarea
+                id={fieldId('body')}
                 rows={6}
                 value={formatStructuredEditorValue((payload as Record<string, unknown>).body)}
                 onChange={(event) => setField('body', event.target.value, { removeWhenBlank: true })}
@@ -766,8 +784,9 @@ export default function ActivityPropertiesModal({
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           <div className="space-y-5">
             <div>
-              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Step name</label>
+              <label htmlFor={fieldId('step-name')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Step name</label>
               <input
+                id={fieldId('step-name')}
                 value={node.data.label}
                 onChange={(event) => onUpdate((data) => ({ ...data, label: toStepID(event.target.value) }))}
                 placeholder="step-name"
@@ -778,8 +797,9 @@ export default function ActivityPropertiesModal({
 
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <div>
-                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Max attempts</label>
+                <label htmlFor={fieldId('max-attempts')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Max attempts</label>
                 <input
+                  id={fieldId('max-attempts')}
                   type="number"
                   min={1}
                   value={node.data.maxAttempts}
@@ -788,8 +808,9 @@ export default function ActivityPropertiesModal({
                 />
               </div>
               <div>
-                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Backoff seconds</label>
+                <label htmlFor={fieldId('backoff-seconds')} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Backoff seconds</label>
                 <input
+                  id={fieldId('backoff-seconds')}
                   type="number"
                   min={0}
                   value={node.data.backoffSeconds}
