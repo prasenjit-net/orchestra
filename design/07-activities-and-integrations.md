@@ -53,7 +53,11 @@ status. JSON bodies are encoded and content type is inferred. Responses include 
 headers, and bounded body content; response bodies are limited to 1 MiB.
 
 Target URL validation rejects unsupported or unsafe forms according to the activity
-validator. The activity uses a per-request timeout and propagates workflow cancellation.
+validator, and every connection goes through the `workflow.egress` policy (see
+`06-security.md`); a blocked address fails the step with an error naming the address and
+the `allowCIDRs` setting. Activities must make outbound HTTP calls through
+`ActivityExecutionRequest.HTTPTransport`. The activity uses a per-request timeout and
+propagates workflow cancellation.
 Aliases rewrite their provider-specific URL field into the base HTTP contract.
 
 External HTTP operations are at-least-once because a lease may expire after the remote

@@ -254,10 +254,11 @@ definitions can make the server call loopback, private ranges or cloud metadata
 (`169.254.169.254`). Callbacks have an allowlist; outbound activities do not.
 
 **Fix.**
-- [ ] Add an outbound egress policy (config allow/deny CIDRs and hosts). Block loopback,
-      link-local and metadata addresses by default.
-- [ ] Enforce it in a custom `net.Dialer.Control` so DNS rebinding and redirects are covered.
-- [ ] Apply the same policy to MCP connections and callbacks.
+- [x] Add an outbound egress policy (config allow/deny CIDRs and hosts). Block loopback,
+      link-local and metadata addresses by default. (CIDR-based; host names are covered
+      because the check runs on the resolved address.)
+- [x] Enforce it in a custom `net.Dialer.Control` so DNS rebinding and redirects are covered.
+- [x] Apply the same policy to MCP connections and callbacks.
 
 ---
 

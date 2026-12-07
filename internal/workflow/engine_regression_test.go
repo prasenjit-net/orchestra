@@ -8,13 +8,19 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/prasenjit-net/orchestra/internal/config"
 )
+
+// loopbackCIDRs lets tests reach httptest servers through the egress policy.
+var loopbackCIDRs = []string{"127.0.0.0/8", "::1/128"}
 
 func newRegressionTestService(t *testing.T) *Service {
 	t.Helper()
@@ -25,6 +31,9 @@ func newRegressionTestServiceWith(t *testing.T, configure func(*config.WorkflowC
 	t.Helper()
 	cfg := config.Default()
 	cfg.Workflow.DatabasePath = filepath.Join(t.TempDir(), "workflows.db")
+	// Test HTTP servers (callbacks, HTTP steps) listen on loopback, which the
+	// default egress policy blocks.
+	cfg.Workflow.Egress.AllowCIDRs = loopbackCIDRs
 	if configure != nil {
 		configure(&cfg.Workflow)
 	}
@@ -533,5 +542,56 @@ func TestShutdownDeadlineReleasesRunningTask(t *testing.T) {
 	last := history.Events[len(history.Events)-1]
 	if last.EventType != "ActivityInterrupted" {
 		t.Fatalf("expected the last event to be ActivityInterrupted, got %q", last.EventType)
+	}
+}
+
+// R-10: with the default egress policy, HTTP steps cannot reach loopback or
+// cloud metadata addresses, directly or through a host name.
+func TestHTTPStepCannotReachBlockedAddresses(t *testing.T) {
+	ctx := context.Background()
+	reached := make(chan struct{}, 4)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached <- struct{}{}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(target.Close)
+	port := target.URL[strings.LastIndex(target.URL, ":")+1:]
+
+	service := newRegressionTestServiceWith(t, func(cfg *config.WorkflowConfig) {
+		cfg.Egress.AllowCIDRs = nil
+	})
+	for _, url := range []string{
+		target.URL,
+		"http://localhost:" + port + "/",
+		"http://169.254.169.254/latest/meta-data/",
+	} {
+		definition, err := service.CreateDefinition(ctx, CreateDefinitionInput{
+			Name: "Egress probe",
+			Steps: []StepDefinition{{
+				Name: "call", Activity: "http-request",
+				Input: json.RawMessage(`{"url":"` + url + `","timeoutSeconds":2}`),
+			}},
+		})
+		if err != nil {
+			t.Fatalf("CreateDefinition returned error: %v", err)
+		}
+		run, err := service.StartWorkflow(ctx, definition.ID)
+		if err != nil {
+			t.Fatalf("StartWorkflow returned error: %v", err)
+		}
+		runUntilIdle(t, service, 5)
+
+		instance, err := service.GetWorkflow(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("GetWorkflow returned error: %v", err)
+		}
+		if instance.Status != StatusFailed || !strings.Contains(instance.LastError, "egress policy") {
+			t.Fatalf("%s: expected the step to fail on the egress policy, got status=%q error=%q", url, instance.Status, instance.LastError)
+		}
+	}
+	select {
+	case <-reached:
+		t.Fatal("a blocked request reached the loopback server")
+	default:
 	}
 }

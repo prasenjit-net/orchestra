@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -203,6 +204,7 @@ func TestCallbackSurvivesRestart(t *testing.T) {
 	receiver := newCallbackReceiver(t)
 	cfg := config.Default()
 	cfg.Workflow.DatabasePath = filepath.Join(t.TempDir(), "workflows.db")
+	cfg.Workflow.Egress.AllowCIDRs = loopbackCIDRs
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	first, err := NewService(cfg.Workflow, cfg.AI, logger)
@@ -281,5 +283,25 @@ func TestWorkerPoolDeliversCallbacks(t *testing.T) {
 	})
 	if got := receiver.received(); len(got) != 1 || got[0].Attempt != "1" {
 		t.Fatalf("expected exactly one delivery on the first attempt, got %+v", got)
+	}
+}
+
+// R-10: with the default egress policy, a callback to a loopback address is
+// refused at connect time and fails permanently instead of being retried.
+func TestCallbackToBlockedAddressFailsWithoutRetry(t *testing.T) {
+	service := newRegressionTestServiceWith(t, func(cfg *config.WorkflowConfig) {
+		cfg.Egress.AllowCIDRs = nil
+	})
+	receiver := newCallbackReceiver(t)
+	run := startRunWithCallback(t, service, []StepDefinition{{Name: "work", Activity: "noop"}}, receiver.server.URL)
+	runUntilIdle(t, service, 5)
+
+	deliverCallbacksOnce(t, service)
+	if got := len(receiver.received()); got != 0 {
+		t.Fatalf("expected no request to reach a blocked address, got %d", got)
+	}
+	status, attempts, lastError := callbackRow(t, service, run.ID)
+	if status != CallbackStatusFailed || attempts != 1 || !strings.Contains(lastError, "egress policy") {
+		t.Fatalf("expected a single failed attempt citing the egress policy, got status=%q attempts=%d error=%q", status, attempts, lastError)
 	}
 }

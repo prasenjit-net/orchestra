@@ -18,12 +18,13 @@ type agentActivity struct {
 	httpClient  *http.Client
 }
 
-func newAgentActivity(ai *aiProviderClient, agentLookup func(ctx context.Context, id string) (Agent, error), mcpLookup func(ctx context.Context, agentID string) ([]MCPServer, error)) *agentActivity {
+func newAgentActivity(ai *aiProviderClient, agentLookup func(ctx context.Context, id string) (Agent, error), mcpLookup func(ctx context.Context, agentID string) ([]MCPServer, error), mcpTransport http.RoundTripper) *agentActivity {
 	return &agentActivity{
 		ai:          ai,
 		agentLookup: agentLookup,
 		mcpLookup:   mcpLookup,
-		httpClient:  &http.Client{Timeout: 120 * time.Second},
+		// Used for MCP tool calls, which go to user-configured servers.
+		httpClient: &http.Client{Timeout: 120 * time.Second, Transport: mcpTransport},
 	}
 }
 

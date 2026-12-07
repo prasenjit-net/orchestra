@@ -172,6 +172,17 @@ the rightmost untrusted address is selected as the client.
 - External workflow callback URLs must match configured regular expressions and the API
   key grant must allow callbacks.
 - `http-request` validates target URLs and restricts response body size.
+- An egress policy (`workflow.egress`, `internal/egress`) applies to every outbound
+  connection a workflow author controls: HTTP steps and their aliases (webhook, email,
+  Slack, queue publish), MCP connections from agents and explore, and callbacks. It
+  checks the resolved IP at connect time, so host names, DNS rebinding and redirects
+  cannot bypass it. Loopback, link-local (including cloud metadata such as
+  `169.254.169.254`), unspecified, reserved and multicast addresses are always blocked;
+  `blockPrivateNetworks` also blocks RFC 1918, carrier-grade NAT and IPv6 unique-local
+  ranges; `denyCIDRs` adds ranges; `allowCIDRs` lists exceptions and takes precedence.
+  With an HTTP proxy configured in the environment, the policy checks the proxy's
+  address and the proxy must filter destinations. AI provider endpoints are set by
+  administrators and are not subject to the policy.
 - AI and MCP credentials are server-side configuration/database data and are not exposed
   through public metadata.
 - The raw config endpoint is permission-protected and mounted only in all-in-one mode,
@@ -183,6 +194,7 @@ the rightmost untrusted address is selected as the client.
 |---|---|
 | Credential database theft | Argon2id passwords; hashed session/API-key secrets |
 | CSRF | SameSite cookie, session token header, exact origin check |
+| Server-side request forgery from workflows | `workflow.egress` policy checked at connect time |
 | Privilege escalation | Route permissions, deny overrides, service ownership checks |
 | API key overreach | Workflow/action grants, instance scope, signal restrictions |
 | Brute force/abuse | Login lock/rate state and API key rate buckets |

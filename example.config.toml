@@ -72,6 +72,15 @@ scriptMaxSourceBytes    = 16384
 scriptMaxOutputBytes    = 262144
 scriptMaxExecutionSteps = 25000
 
+# Outbound network policy for workflow HTTP steps (http-request, webhook, email,
+# slack, queue-publish), MCP connections and callbacks. Loopback, link-local
+# (including cloud metadata at 169.254.169.254), unspecified and multicast
+# addresses are always blocked unless listed in allowCIDRs.
+[workflow.egress]
+blockPrivateNetworks = false   # also block 10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7
+allowCIDRs           = []      # exceptions, e.g. ["127.0.0.1/32"] for a local service
+denyCIDRs            = []      # additional blocked ranges
+
 [auth]
 sessionIdleTimeout     = "30m"
 sessionAbsoluteTimeout = "8h"

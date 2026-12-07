@@ -199,6 +199,7 @@ func (s *Service) executeClaimedTask(ctx context.Context, task WorkflowTask) err
 		Task:              task,
 		Now:               time.Now().UTC(),
 		SignalSnapshot:    signalSnapshot,
+		HTTPTransport:     s.egressTransport,
 	})
 	if stopLeaseRenewal() {
 		return errTaskOwnershipLost

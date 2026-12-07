@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/prasenjit-net/orchestra/internal/egress"
 )
 
 // Callback delivery uses a transactional outbox. When a run that has a
@@ -249,7 +251,8 @@ func (s *Service) recordCallbackResult(ctx context.Context, delivery callbackDel
 	case deliveryErr == nil:
 		status = CallbackStatusDelivered
 		deliveredAt = formatTime(now)
-	case errors.Is(deliveryErr, errCallbackURLRejected) || delivery.Attempts >= delivery.MaxAttempts:
+	case errors.Is(deliveryErr, errCallbackURLRejected) || errors.Is(deliveryErr, egress.ErrBlocked) ||
+		delivery.Attempts >= delivery.MaxAttempts:
 		status = CallbackStatusFailed
 		lastError = deliveryErr.Error()
 	default:
@@ -301,9 +304,10 @@ func (s *Service) recordCallbackResult(ctx context.Context, delivery callbackDel
 	return nil
 }
 
-func newCallbackHTTPClient() *http.Client {
+func newCallbackHTTPClient(transport http.RoundTripper) *http.Client {
 	return &http.Client{
-		Timeout: callbackRequestTimeout,
+		Timeout:   callbackRequestTimeout,
+		Transport: transport,
 		// Do not follow redirects: a redirect could lead outside the callback
 		// allowlist. A 3xx response counts as a failed attempt.
 		CheckRedirect: func(*http.Request, []*http.Request) error {

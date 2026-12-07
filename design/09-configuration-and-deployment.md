@@ -24,6 +24,7 @@ should prefer the names shown in `example.config.toml` and deployment examples.
 | `ui` | Vite development proxy URL |
 | `ai` | Provider credentials, endpoints, Copilot headers, shared proxy |
 | `workflow` | Enablement, database, polling/lease, and Starlark resource limits |
+| `workflow.egress` | Outbound address policy for HTTP steps, MCP and callbacks (`blockPrivateNetworks`, `allowCIDRs`, `denyCIDRs`; env `APP_WORKFLOW_EGRESS_ALLOW_CIDRS` / `_DENY_CIDRS`, comma-separated) |
 | `auth` | Session/cookie/bootstrap/audit/proxy settings |
 | `auth.apiKeys` | Key lifetime, usage write window, and rate limits |
 | `webhook` | External auth mode and callback allowlist |

@@ -130,6 +130,17 @@ type WorkflowConfig struct {
 	ScriptMaxSourceBytes    int           `mapstructure:"scriptMaxSourceBytes" yaml:"scriptMaxSourceBytes"`
 	ScriptMaxOutputBytes    int           `mapstructure:"scriptMaxOutputBytes" yaml:"scriptMaxOutputBytes"`
 	ScriptMaxExecutionSteps uint64        `mapstructure:"scriptMaxExecutionSteps" yaml:"scriptMaxExecutionSteps"`
+	Egress                  EgressConfig  `mapstructure:"egress" yaml:"egress"`
+}
+
+// EgressConfig controls which network addresses workflow HTTP steps, MCP
+// connections and callbacks may connect to. Loopback, link-local (including
+// cloud metadata endpoints), unspecified and multicast addresses are always
+// blocked; AllowCIDRs lists exceptions.
+type EgressConfig struct {
+	BlockPrivateNetworks bool     `mapstructure:"blockPrivateNetworks" yaml:"blockPrivateNetworks"`
+	AllowCIDRs           []string `mapstructure:"allowCIDRs" yaml:"allowCIDRs"`
+	DenyCIDRs            []string `mapstructure:"denyCIDRs" yaml:"denyCIDRs"`
 }
 
 func Default() Config {
@@ -244,6 +255,9 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("workflow.scriptMaxSourceBytes", defaults.Workflow.ScriptMaxSourceBytes)
 	v.SetDefault("workflow.scriptMaxOutputBytes", defaults.Workflow.ScriptMaxOutputBytes)
 	v.SetDefault("workflow.scriptMaxExecutionSteps", defaults.Workflow.ScriptMaxExecutionSteps)
+	v.SetDefault("workflow.egress.blockPrivateNetworks", defaults.Workflow.Egress.BlockPrivateNetworks)
+	v.SetDefault("workflow.egress.allowCIDRs", defaults.Workflow.Egress.AllowCIDRs)
+	v.SetDefault("workflow.egress.denyCIDRs", defaults.Workflow.Egress.DenyCIDRs)
 	v.SetDefault("auth.sessionIdleTimeout", defaults.Auth.SessionIdleTimeout)
 	v.SetDefault("auth.sessionAbsoluteTimeout", defaults.Auth.SessionAbsoluteTimeout)
 	v.SetDefault("auth.cookieSecure", defaults.Auth.CookieSecure)
@@ -313,7 +327,16 @@ func Load(v *viper.Viper) (Config, error) {
 	if raw := strings.TrimSpace(os.Getenv("APP_AUTH_TRUSTED_PROXY_CIDRS")); raw != "" {
 		cfg.Auth.TrustedProxyCIDRs = strings.Split(raw, ",")
 	}
+	if raw := strings.TrimSpace(os.Getenv("APP_WORKFLOW_EGRESS_ALLOW_CIDRS")); raw != "" {
+		cfg.Workflow.Egress.AllowCIDRs = strings.Split(raw, ",")
+	}
+	if raw := strings.TrimSpace(os.Getenv("APP_WORKFLOW_EGRESS_DENY_CIDRS")); raw != "" {
+		cfg.Workflow.Egress.DenyCIDRs = strings.Split(raw, ",")
+	}
 	if err := validateAuthConfig(cfg); err != nil {
+		return Config{}, err
+	}
+	if err := validateEgressConfig(cfg.Workflow.Egress); err != nil {
 		return Config{}, err
 	}
 
@@ -345,6 +368,20 @@ func validateAuthConfig(cfg Config) error {
 	}
 	if cfg.Webhook.AuthenticationMode != "required" && cfg.Webhook.AuthenticationMode != "audit" {
 		return errorsConfig("webhook.authenticationMode must be required or audit")
+	}
+	return nil
+}
+
+func validateEgressConfig(cfg EgressConfig) error {
+	for _, list := range []struct {
+		key     string
+		entries []string
+	}{{"workflow.egress.allowCIDRs", cfg.AllowCIDRs}, {"workflow.egress.denyCIDRs", cfg.DenyCIDRs}} {
+		for _, raw := range list.entries {
+			if _, err := netip.ParsePrefix(strings.TrimSpace(raw)); err != nil {
+				return fmt.Errorf("invalid %s entry %q: %w", list.key, raw, err)
+			}
+		}
 	}
 	return nil
 }
@@ -451,6 +488,15 @@ scriptTimeout           = "250ms"
 scriptMaxSourceBytes    = 16384
 scriptMaxOutputBytes    = 262144
 scriptMaxExecutionSteps = 25000
+
+# Outbound network policy for workflow HTTP steps (http-request, webhook, email,
+# slack, queue-publish), MCP connections and callbacks. Loopback, link-local
+# (including cloud metadata at 169.254.169.254), unspecified and multicast
+# addresses are always blocked unless listed in allowCIDRs.
+[workflow.egress]
+blockPrivateNetworks = false   # also block 10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7
+allowCIDRs           = []      # exceptions, e.g. ["127.0.0.1/32"] for a local service
+denyCIDRs            = []      # additional blocked ranges
 
 [auth]
 sessionIdleTimeout     = "30m"

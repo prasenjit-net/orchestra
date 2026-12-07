@@ -697,6 +697,7 @@ func TestHTTPRequestActivitySucceeds(t *testing.T) {
 
 	cfg := config.Default()
 	cfg.Workflow.DatabasePath = filepath.Join(t.TempDir(), "workflows.db")
+	cfg.Workflow.Egress.AllowCIDRs = loopbackCIDRs // the test server listens on loopback
 	service, err := NewService(cfg.Workflow, cfg.AI, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("NewService returned error: %v", err)
@@ -770,6 +771,7 @@ func TestHTTPRequestActivityFailsOnUnexpectedStatus(t *testing.T) {
 
 	cfg := config.Default()
 	cfg.Workflow.DatabasePath = filepath.Join(t.TempDir(), "workflows.db")
+	cfg.Workflow.Egress.AllowCIDRs = loopbackCIDRs // the test server listens on loopback
 	service, err := NewService(cfg.Workflow, cfg.AI, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("NewService returned error: %v", err)

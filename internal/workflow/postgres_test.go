@@ -68,6 +68,7 @@ func newPostgresTestService(t *testing.T, configure func(*config.WorkflowConfig)
 	cfg := config.Default()
 	cfg.Workflow.DatabaseDriver = "postgres"
 	cfg.Workflow.DatabaseURL = parsed.String()
+	cfg.Workflow.Egress.AllowCIDRs = loopbackCIDRs
 	if configure != nil {
 		configure(&cfg.Workflow)
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/prasenjit-net/orchestra/internal/config"
 	appdb "github.com/prasenjit-net/orchestra/internal/database"
+	"github.com/prasenjit-net/orchestra/internal/egress"
 	"github.com/prasenjit-net/orchestra/internal/livebus"
 )
 
@@ -54,6 +55,10 @@ type Service struct {
 	callbackClient      *http.Client
 	callbackPolicy      func(callbackURL string) bool
 	callbackRetryDelays []time.Duration
+
+	// egressTransport carries every workflow-controlled outbound HTTP request
+	// (HTTP steps, MCP, callbacks) and enforces workflow.egress.
+	egressTransport http.RoundTripper
 
 	// forwardLive, when set, also sends each live event to other nodes.
 	forwardLive func(livebus.Event)
@@ -122,6 +127,11 @@ func NewServiceWithDB(cfg config.WorkflowConfig, aiCfg config.AIConfig, logger *
 		return nil, nil
 	}
 	dialect := Dialect(dbDialect)
+	egressPolicy, err := egress.New(cfg.Egress)
+	if err != nil {
+		return nil, err
+	}
+	egressTransport := egressPolicy.Transport()
 
 	live := livebus.New()
 	if len(buses) > 0 && buses[0] != nil {
@@ -141,7 +151,8 @@ func NewServiceWithDB(cfg config.WorkflowConfig, aiCfg config.AIConfig, logger *
 		wakeCh:     make(chan struct{}, 1),
 
 		callbackWakeCh:      make(chan struct{}, 1),
-		callbackClient:      newCallbackHTTPClient(),
+		callbackClient:      newCallbackHTTPClient(egressTransport),
+		egressTransport:     egressTransport,
 		callbackRetryDelays: defaultCallbackRetryDelays,
 	}
 
@@ -151,7 +162,7 @@ func NewServiceWithDB(cfg config.WorkflowConfig, aiCfg config.AIConfig, logger *
 	// Always register script activity with DB-backed lookup so saved scripts work
 	// regardless of the scriptEnabled config flag.
 	svc.activities["script"] = newScriptActivity(cfg, svc.lookupScriptSource)
-	svc.activities["agent"] = newAgentActivity(svc.ai, svc.lookupAgent, svc.GetAgentMCPServers)
+	svc.activities["agent"] = newAgentActivity(svc.ai, svc.lookupAgent, svc.GetAgentMCPServers, egressTransport)
 
 	// For PostgreSQL the schema must be created manually via `orchestra schema --create`.
 	if !dialect.IsPostgres() {
