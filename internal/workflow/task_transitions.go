@@ -22,7 +22,6 @@ import (
 //     the transaction commits (afterCommit and the emit helpers).
 type ownedTaskTxn struct {
 	s        *Service
-	ctx      context.Context
 	tx       *sql.Tx
 	task     WorkflowTask
 	instance WorkflowInstance
@@ -33,7 +32,7 @@ type ownedTaskTxn struct {
 
 // inOwnedTaskTxn runs body inside a fenced transaction for task. purpose names
 // the transaction in errors ("task completion", "task delay", …).
-func (s *Service) inOwnedTaskTxn(ctx context.Context, task WorkflowTask, purpose string, body func(t *ownedTaskTxn) error) error {
+func (s *Service) inOwnedTaskTxn(ctx context.Context, task WorkflowTask, purpose string, body func(ctx context.Context, t *ownedTaskTxn) error) error {
 	tx, err := s.beginOwnedTaskTx(ctx, task, purpose)
 	if err != nil {
 		return err
@@ -44,8 +43,8 @@ func (s *Service) inOwnedTaskTxn(ctx context.Context, task WorkflowTask, purpose
 	if err != nil {
 		return err
 	}
-	t := &ownedTaskTxn{s: s, ctx: ctx, tx: tx, task: task, instance: instance, now: time.Now().UTC()}
-	if err := body(t); err != nil {
+	t := &ownedTaskTxn{s: s, tx: tx, task: task, instance: instance, now: time.Now().UTC()}
+	if err := body(ctx, t); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -58,8 +57,8 @@ func (s *Service) inOwnedTaskTxn(ctx context.Context, task WorkflowTask, purpose
 }
 
 // appendEvent appends a durable workflow event with the next sequence number.
-func (t *ownedTaskTxn) appendEvent(eventType string, payload map[string]any) error {
-	sequence, err := t.s.appendEventTx(t.ctx, t.tx, t.instance.ID, t.instance.LastEventSequence, eventType, payload)
+func (t *ownedTaskTxn) appendEvent(ctx context.Context, eventType string, payload map[string]any) error {
+	sequence, err := t.s.appendEventTx(ctx, t.tx, t.instance.ID, t.instance.LastEventSequence, eventType, payload)
 	if err != nil {
 		return err
 	}
@@ -78,7 +77,7 @@ type taskUpdate struct {
 	State *json.RawMessage
 }
 
-func (t *ownedTaskTxn) updateTask(update taskUpdate) error {
+func (t *ownedTaskTxn) updateTask(ctx context.Context, update taskUpdate) error {
 	set := []string{"status = ?"}
 	args := []any{update.Status}
 	if update.Attempts != nil {
@@ -100,7 +99,7 @@ func (t *ownedTaskTxn) updateTask(update taskUpdate) error {
 	set = append(set, "lease_owner = ''", "lease_expires_at = NULL", "updated_at = ?")
 	args = append(args, formatTime(t.now), t.task.ID)
 
-	if _, err := t.s.execTxQuery(t.ctx, t.tx, `UPDATE workflow_tasks SET `+strings.Join(set, ", ")+` WHERE id = ?`, args...); err != nil {
+	if _, err := t.s.execTxQuery(ctx, t.tx, `UPDATE workflow_tasks SET `+strings.Join(set, ", ")+` WHERE id = ?`, args...); err != nil {
 		return fmt.Errorf("update workflow task %d to %s: %w", t.task.ID, update.Status, err)
 	}
 	return nil
@@ -108,18 +107,18 @@ func (t *ownedTaskTxn) updateTask(update taskUpdate) error {
 
 // saveInstance writes the run's snapshot. lastOutput, when set, is stored as
 // the run's final output.
-func (t *ownedTaskTxn) saveInstance(lastOutput json.RawMessage) error {
+func (t *ownedTaskTxn) saveInstance(ctx context.Context, lastOutput json.RawMessage) error {
 	t.instance.UpdatedAt = t.now
-	return t.s.updateInstanceTx(t.ctx, t.tx, t.instance, snapshotFromInstance(t.instance), lastOutput)
+	return t.s.updateInstanceTx(ctx, t.tx, t.instance, snapshotFromInstance(t.instance), lastOutput)
 }
 
 // finishRun saves a run that has reached a terminal state and queues its
 // callback, if it has one.
-func (t *ownedTaskTxn) finishRun(lastOutput json.RawMessage) error {
-	if err := t.saveInstance(lastOutput); err != nil {
+func (t *ownedTaskTxn) finishRun(ctx context.Context, lastOutput json.RawMessage) error {
+	if err := t.saveInstance(ctx, lastOutput); err != nil {
 		return err
 	}
-	if err := t.s.enqueueCallbackTx(t.ctx, t.tx, t.instance, t.now); err != nil {
+	if err := t.s.enqueueCallbackTx(ctx, t.tx, t.instance, t.now); err != nil {
 		return err
 	}
 	if t.instance.CallbackURL != "" {

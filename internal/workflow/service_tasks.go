@@ -226,15 +226,15 @@ func (s *Service) executeClaimedTask(ctx context.Context, task WorkflowTask) err
 // forced worker shutdown to pending, without consuming a retry attempt, so
 // another worker can run it immediately instead of waiting for the lease.
 func (s *Service) releaseInterruptedTask(ctx context.Context, task WorkflowTask, step StepDefinition) error {
-	err := s.inOwnedTaskTxn(ctx, task, "task release", func(t *ownedTaskTxn) error {
-		if err := t.appendEvent("ActivityInterrupted", stepPayload(task, step, map[string]any{"reason": "worker shutdown"})); err != nil {
+	err := s.inOwnedTaskTxn(ctx, task, "task release", func(ctx context.Context, t *ownedTaskTxn) error {
+		if err := t.appendEvent(ctx, "ActivityInterrupted", stepPayload(task, step, map[string]any{"reason": "worker shutdown"})); err != nil {
 			return err
 		}
-		if err := t.updateTask(taskUpdate{Status: StatusPending, Attempts: attemptNotConsumed(task), RunAt: &t.now}); err != nil {
+		if err := t.updateTask(ctx, taskUpdate{Status: StatusPending, Attempts: attemptNotConsumed(task), RunAt: &t.now}); err != nil {
 			return err
 		}
 		t.instance.NextRunAt = &t.now
-		if err := t.saveInstance(nil); err != nil {
+		if err := t.saveInstance(ctx, nil); err != nil {
 			return err
 		}
 		t.emitTask(liveEventTaskUpdated, StatusPending, nil)
@@ -559,7 +559,7 @@ func (s *Service) applyTaskAction(ctx context.Context, taskID int64, action stri
 }
 
 func (s *Service) completeTask(ctx context.Context, task WorkflowTask, definition DefinitionDetails, step StepDefinition, output json.RawMessage, contextUpdates map[string]any) error {
-	return s.inOwnedTaskTxn(ctx, task, "task completion", func(t *ownedTaskTxn) error {
+	return s.inOwnedTaskTxn(ctx, task, "task completion", func(ctx context.Context, t *ownedTaskTxn) error {
 		updatedContext, err := applyActivityResultToContext(t.instance.Context, step.Name, output, contextUpdates)
 		if err != nil {
 			return err
@@ -569,14 +569,14 @@ func (s *Service) completeTask(ctx context.Context, task WorkflowTask, definitio
 		t.instance.LastError = ""
 		t.instance.NextRunAt = nil
 
-		if err := t.appendEvent("ActivityCompleted", stepPayload(task, step, map[string]any{
+		if err := t.appendEvent(ctx, "ActivityCompleted", stepPayload(task, step, map[string]any{
 			"attempt": task.Attempts,
 			"output":  decodePayloadForEvent(output),
 			"context": decodePayloadForEvent(updatedContext),
 		})); err != nil {
 			return err
 		}
-		if err := t.updateTask(taskUpdate{Status: StatusCompleted, State: ptr(json.RawMessage(nil))}); err != nil {
+		if err := t.updateTask(ctx, taskUpdate{Status: StatusCompleted, State: ptr(json.RawMessage(nil))}); err != nil {
 			return err
 		}
 		t.emitTask("task.completed", StatusCompleted, map[string]any{
@@ -588,14 +588,14 @@ func (s *Service) completeTask(ctx context.Context, task WorkflowTask, definitio
 			return err
 		}
 		if nextStepIndex < 0 {
-			return t.completeRun(definition, step, output, updatedContext)
+			return t.completeRun(ctx, definition, step, output, updatedContext)
 		}
-		return t.scheduleNextStep(definition.Document.Steps, nextStepIndex, selectedTransition, step)
+		return t.scheduleNextStep(ctx, definition.Document.Steps, nextStepIndex, selectedTransition, step)
 	})
 }
 
 // completeRun records the end of the run after its last step completed.
-func (t *ownedTaskTxn) completeRun(definition DefinitionDetails, step StepDefinition, output json.RawMessage, runContext json.RawMessage) error {
+func (t *ownedTaskTxn) completeRun(ctx context.Context, definition DefinitionDetails, step StepDefinition, output, runContext json.RawMessage) error {
 	if len(definition.Document.EndOutput) > 0 {
 		mappedOutput, err := resolveEndOutput(definition.Document.EndOutput, runContext)
 		if err != nil {
@@ -604,7 +604,7 @@ func (t *ownedTaskTxn) completeRun(definition DefinitionDetails, step StepDefini
 		output = mappedOutput
 		t.instance.LastOutput = mappedOutput
 	}
-	if err := t.appendEvent("WorkflowCompleted", map[string]any{
+	if err := t.appendEvent(ctx, "WorkflowCompleted", map[string]any{
 		"completedAt": formatTime(t.now),
 		"output":      decodePayloadForEvent(output),
 	}); err != nil {
@@ -614,7 +614,7 @@ func (t *ownedTaskTxn) completeRun(definition DefinitionDetails, step StepDefini
 	t.instance.CurrentStepIndex = -1
 	t.instance.CurrentStepName = ""
 	t.instance.CurrentActivity = ""
-	if err := t.finishRun(output); err != nil {
+	if err := t.finishRun(ctx, output); err != nil {
 		return err
 	}
 	t.emitWorkflow("workflow.completed", StatusCompleted, nil)
@@ -623,10 +623,10 @@ func (t *ownedTaskTxn) completeRun(definition DefinitionDetails, step StepDefini
 }
 
 // scheduleNextStep inserts the task for the step the run moves to next.
-func (t *ownedTaskTxn) scheduleNextStep(steps []StepDefinition, nextStepIndex int, transition *StepTransition, completed StepDefinition) error {
+func (t *ownedTaskTxn) scheduleNextStep(ctx context.Context, steps []StepDefinition, nextStepIndex int, transition *StepTransition, completed StepDefinition) error {
 	nextStep := steps[nextStepIndex]
 	if transition != nil {
-		if err := t.appendEvent("TransitionSelected", map[string]any{
+		if err := t.appendEvent(ctx, "TransitionSelected", map[string]any{
 			"fromStep": t.task.StepName,
 			"toStep":   nextStep.Name,
 			"label":    transition.Label,
@@ -634,7 +634,7 @@ func (t *ownedTaskTxn) scheduleNextStep(steps []StepDefinition, nextStepIndex in
 			return err
 		}
 	}
-	if err := t.appendEvent("ActivityScheduled", map[string]any{
+	if err := t.appendEvent(ctx, "ActivityScheduled", map[string]any{
 		"stepIndex":   nextStepIndex,
 		"stepName":    nextStep.Name,
 		"activity":    nextStep.Activity,
@@ -642,7 +642,7 @@ func (t *ownedTaskTxn) scheduleNextStep(steps []StepDefinition, nextStepIndex in
 	}); err != nil {
 		return err
 	}
-	if err := t.s.insertTaskTx(t.ctx, t.tx, t.instance.ID, nextStepIndex, nextStep, t.now); err != nil {
+	if err := t.s.insertTaskTx(ctx, t.tx, t.instance.ID, nextStepIndex, nextStep, t.now); err != nil {
 		return err
 	}
 	t.instance.Status = StatusRunning
@@ -650,7 +650,7 @@ func (t *ownedTaskTxn) scheduleNextStep(steps []StepDefinition, nextStepIndex in
 	t.instance.CurrentStepName = nextStep.Name
 	t.instance.CurrentActivity = nextStep.Activity
 	t.instance.NextRunAt = &t.now
-	if err := t.saveInstance(nil); err != nil {
+	if err := t.saveInstance(ctx, nil); err != nil {
 		return err
 	}
 	t.afterCommit = append(t.afterCommit, t.s.notifyWorker)
@@ -660,12 +660,12 @@ func (t *ownedTaskTxn) scheduleNextStep(steps []StepDefinition, nextStepIndex in
 }
 
 func (s *Service) delayTask(ctx context.Context, task WorkflowTask, step StepDefinition, runAt time.Time, state json.RawMessage) error {
-	return s.inOwnedTaskTxn(ctx, task, "task delay", func(t *ownedTaskTxn) error {
+	return s.inOwnedTaskTxn(ctx, task, "task delay", func(ctx context.Context, t *ownedTaskTxn) error {
 		payload := stepPayload(task, step, map[string]any{"runAt": formatTime(runAt)})
-		if err := t.appendEvent("ActivityWaiting", payload); err != nil {
+		if err := t.appendEvent(ctx, "ActivityWaiting", payload); err != nil {
 			return err
 		}
-		if err := t.updateTask(taskUpdate{
+		if err := t.updateTask(ctx, taskUpdate{
 			Status: StatusPending, Attempts: attemptNotConsumed(task), RunAt: &runAt,
 			LastError: ptr(""), State: &state,
 		}); err != nil {
@@ -674,7 +674,7 @@ func (s *Service) delayTask(ctx context.Context, task WorkflowTask, step StepDef
 		t.instance.Status = StatusRunning
 		t.instance.LastError = ""
 		t.instance.NextRunAt = &runAt
-		if err := t.saveInstance(nil); err != nil {
+		if err := t.saveInstance(ctx, nil); err != nil {
 			return err
 		}
 		t.emitTask(liveEventTaskUpdated, StatusPending, map[string]any{"runAt": formatTime(runAt)})
@@ -685,17 +685,17 @@ func (s *Service) delayTask(ctx context.Context, task WorkflowTask, step StepDef
 }
 
 func (s *Service) waitTaskForSignal(ctx context.Context, task WorkflowTask, step StepDefinition, wait ActivitySignalWait) error {
-	return s.inOwnedTaskTxn(ctx, task, "task wait", func(t *ownedTaskTxn) error {
+	return s.inOwnedTaskTxn(ctx, task, "task wait", func(ctx context.Context, t *ownedTaskTxn) error {
 		payload := stepPayload(task, step, map[string]any{"signalName": wait.SignalName})
 		if wait.TimeoutAt != nil {
 			payload["timeoutAt"] = formatTime(*wait.TimeoutAt)
 		}
-		if err := t.appendEvent("ActivityWaitingForSignal", payload); err != nil {
+		if err := t.appendEvent(ctx, "ActivityWaitingForSignal", payload); err != nil {
 			return err
 		}
 		// A parked task becomes runnable again at its timeout, or never.
 		waitRunAt := parkedSignalRunAt(wait.TimeoutAt)
-		if err := t.updateTask(taskUpdate{
+		if err := t.updateTask(ctx, taskUpdate{
 			Status: StatusWaiting, Attempts: attemptNotConsumed(task), RunAt: &waitRunAt,
 			LastError: ptr(""), State: &wait.State,
 		}); err != nil {
@@ -704,7 +704,7 @@ func (s *Service) waitTaskForSignal(ctx context.Context, task WorkflowTask, step
 		t.instance.Status = StatusRunning
 		t.instance.LastError = ""
 		t.instance.NextRunAt = wait.TimeoutAt
-		if err := t.saveInstance(nil); err != nil {
+		if err := t.saveInstance(ctx, nil); err != nil {
 			return err
 		}
 		t.emitTask(liveEventTaskUpdated, StatusWaiting, map[string]any{"signalName": wait.SignalName})
@@ -718,23 +718,23 @@ func (s *Service) handleTaskFailure(ctx context.Context, task WorkflowTask, step
 	if task.Attempts < task.MaxAttempts {
 		return s.scheduleRetry(ctx, task, step, execErr)
 	}
-	return s.inOwnedTaskTxn(ctx, task, "task failure", func(t *ownedTaskTxn) error {
-		if err := t.appendEvent("ActivityFailed", stepPayload(task, step, map[string]any{
+	return s.inOwnedTaskTxn(ctx, task, "task failure", func(ctx context.Context, t *ownedTaskTxn) error {
+		if err := t.appendEvent(ctx, "ActivityFailed", stepPayload(task, step, map[string]any{
 			"attempt":     task.Attempts,
 			"maxAttempts": task.MaxAttempts,
 			"error":       execErr.Error(),
 		})); err != nil {
 			return err
 		}
-		return t.failRun(step.Name, step.Activity, execErr)
+		return t.failRun(ctx, step.Name, step.Activity, execErr)
 	})
 }
 
 // scheduleRetry puts a failed task back in the queue after its backoff.
 func (s *Service) scheduleRetry(ctx context.Context, task WorkflowTask, step StepDefinition, execErr error) error {
-	return s.inOwnedTaskTxn(ctx, task, "task failure", func(t *ownedTaskTxn) error {
+	return s.inOwnedTaskTxn(ctx, task, "task failure", func(ctx context.Context, t *ownedTaskTxn) error {
 		nextRunAt := t.now.Add(time.Duration(step.Retry.BackoffSeconds) * time.Second)
-		if err := t.appendEvent("ActivityRetryScheduled", stepPayload(task, step, map[string]any{
+		if err := t.appendEvent(ctx, "ActivityRetryScheduled", stepPayload(task, step, map[string]any{
 			"attempt":     task.Attempts,
 			"maxAttempts": task.MaxAttempts,
 			"error":       execErr.Error(),
@@ -742,7 +742,7 @@ func (s *Service) scheduleRetry(ctx context.Context, task WorkflowTask, step Ste
 		})); err != nil {
 			return err
 		}
-		if err := t.updateTask(taskUpdate{
+		if err := t.updateTask(ctx, taskUpdate{
 			Status: StatusPending, RunAt: &nextRunAt, LastError: ptr(execErr.Error()), State: ptr(json.RawMessage(nil)),
 		}); err != nil {
 			return err
@@ -750,7 +750,7 @@ func (s *Service) scheduleRetry(ctx context.Context, task WorkflowTask, step Ste
 		t.instance.Status = StatusRunning
 		t.instance.LastError = execErr.Error()
 		t.instance.NextRunAt = &nextRunAt
-		if err := t.saveInstance(nil); err != nil {
+		if err := t.saveInstance(ctx, nil); err != nil {
 			return err
 		}
 		t.emitTask(liveEventTaskUpdated, StatusPending, map[string]any{"error": execErr.Error()})
@@ -763,27 +763,27 @@ func (s *Service) scheduleRetry(ctx context.Context, task WorkflowTask, step Ste
 // failTaskNow fails the task and its run without retrying, for problems that
 // a retry cannot fix (missing definition, unknown activity, bad input).
 func (s *Service) failTaskNow(ctx context.Context, task WorkflowTask, cause error) error {
-	return s.inOwnedTaskTxn(ctx, task, "terminal failure", func(t *ownedTaskTxn) error {
-		return t.failRun(task.StepName, task.ActivityName, cause)
+	return s.inOwnedTaskTxn(ctx, task, "terminal failure", func(ctx context.Context, t *ownedTaskTxn) error {
+		return t.failRun(ctx, task.StepName, task.ActivityName, cause)
 	})
 }
 
 // failRun marks the task and its run failed and queues the run's callback.
-func (t *ownedTaskTxn) failRun(stepName, activity string, cause error) error {
-	if err := t.appendEvent("WorkflowFailed", map[string]any{
+func (t *ownedTaskTxn) failRun(ctx context.Context, stepName, activity string, cause error) error {
+	if err := t.appendEvent(ctx, "WorkflowFailed", map[string]any{
 		"stepIndex": t.task.StepIndex,
 		"stepName":  stepName,
 		"error":     cause.Error(),
 	}); err != nil {
 		return err
 	}
-	if err := t.updateTask(taskUpdate{Status: StatusFailed, LastError: ptr(cause.Error()), State: ptr(json.RawMessage(nil))}); err != nil {
+	if err := t.updateTask(ctx, taskUpdate{Status: StatusFailed, LastError: ptr(cause.Error()), State: ptr(json.RawMessage(nil))}); err != nil {
 		return err
 	}
 	t.instance.Status = StatusFailed
 	t.instance.LastError = cause.Error()
 	t.instance.NextRunAt = nil
-	if err := t.finishRun(nil); err != nil {
+	if err := t.finishRun(ctx, nil); err != nil {
 		return err
 	}
 	t.emitTask(liveEventTaskFailed, StatusFailed, map[string]any{"error": cause.Error()})
