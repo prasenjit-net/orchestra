@@ -22,6 +22,15 @@ must be updated in the same change.
 | [11-testing-and-delivery.md](11-testing-and-delivery.md) | Test strategy, CI, quality gates, release process, and change validation |
 | [12-extension-points-and-limitations.md](12-extension-points-and-limitations.md) | Supported extension seams, architectural constraints, known gaps, and decision rules |
 
+### Reviews
+
+Code reviews record known defects and planned fixes as task lists. They describe open
+work, not implemented behavior.
+
+| Review | Scope |
+|---|---|
+| [reviews/2026-12-07-code-review.md](reviews/2026-12-07-code-review.md) | Engine, API and server review at `b40a9c4`, with the fix backlog R-01 to R-13 and improvements I-01 to I-07 |
+
 ## Audience
 
 - Contributors use these documents to locate ownership and preserve invariants.
