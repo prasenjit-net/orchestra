@@ -85,26 +85,33 @@ func TestRetryBackoffGrowsBetweenAttempts(t *testing.T) {
 
 	// Expected waits after attempts 1, 2, 3: 10s, 30s, then 90s capped to 60s.
 	for _, want := range []time.Duration{10 * time.Second, 30 * time.Second, 60 * time.Second} {
-		before := time.Now().UTC()
-		if _, err := service.RunOnce(ctx); err != nil {
-			t.Fatalf("RunOnce returned error: %v", err)
-		}
-		task := tasksForRun(t, service, run.ID)[0]
-		if task.Status != StatusPending {
-			t.Fatalf("expected a retry to be scheduled, got status %q", task.Status)
-		}
-		if wait := task.RunAt.Sub(before); wait < want || wait > want+2*time.Second {
-			t.Fatalf("expected a wait of about %s, got %s", want, wait)
-		}
-		// Make the retry due now instead of waiting for it.
-		if _, err := service.execDBQuery(ctx, `UPDATE workflow_tasks SET run_at = ? WHERE id = ?`, formatTime(time.Now().UTC()), task.ID); err != nil {
-			t.Fatalf("make retry due: %v", err)
-		}
+		failAndCheckRetryWait(t, service, run.ID, want)
 	}
 	if _, err := service.RunOnce(ctx); err != nil {
 		t.Fatalf("RunOnce returned error: %v", err)
 	}
 	if status := runStatus(t, service, run.ID); status != StatusFailed {
 		t.Fatalf("expected the run to fail after 4 attempts, got %q", status)
+	}
+}
+
+// failAndCheckRetryWait runs the failing step once, checks that its retry is
+// scheduled about want from now, then makes that retry due immediately.
+func failAndCheckRetryWait(t *testing.T, service *Service, workflowID string, want time.Duration) {
+	t.Helper()
+	ctx := context.Background()
+	before := time.Now().UTC()
+	if _, err := service.RunOnce(ctx); err != nil {
+		t.Fatalf("RunOnce returned error: %v", err)
+	}
+	task := tasksForRun(t, service, workflowID)[0]
+	if task.Status != StatusPending {
+		t.Fatalf("expected a retry to be scheduled, got status %q", task.Status)
+	}
+	if wait := task.RunAt.Sub(before); wait < want || wait > want+2*time.Second {
+		t.Fatalf("expected a wait of about %s, got %s", want, wait)
+	}
+	if _, err := service.execDBQuery(ctx, `UPDATE workflow_tasks SET run_at = ? WHERE id = ?`, formatTime(time.Now().UTC()), task.ID); err != nil {
+		t.Fatalf("make retry due: %v", err)
 	}
 }

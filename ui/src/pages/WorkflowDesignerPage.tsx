@@ -1093,8 +1093,9 @@ function ActivityPropertiesModal({
                 />
               </div>
               <div>
-                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Backoff multiplier</label>
+                <label htmlFor={`retry-multiplier-${node.id}`} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Backoff multiplier</label>
                 <input
+                  id={`retry-multiplier-${node.id}`}
                   type="number"
                   min={1}
                   max={10}
@@ -1106,8 +1107,9 @@ function ActivityPropertiesModal({
                 <p className="mt-1 text-xs text-gray-500 dark:text-slate-400">1 keeps every wait the same; 2 doubles it each retry.</p>
               </div>
               <div>
-                <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Max backoff seconds</label>
+                <label htmlFor={`retry-max-backoff-${node.id}`} className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Max backoff seconds</label>
                 <input
+                  id={`retry-max-backoff-${node.id}`}
                   type="number"
                   min={0}
                   value={node.data.maxBackoffSeconds}
@@ -1123,7 +1125,7 @@ function ActivityPropertiesModal({
                   onChange={(event) => onUpdate((data) => ({ ...data, jitter: event.target.checked }))}
                   className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-slate-600"
                 />
-                Add jitter (spread each wait between 50% and 100%)
+                <span>Add jitter (spread each wait between 50% and 100%)</span>
               </label>
             </div>
 
