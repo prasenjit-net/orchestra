@@ -196,6 +196,21 @@ func (s *Service) executeClaimedTask(ctx context.Context, task WorkflowTask) err
 	return s.completeTask(ctx, task, details, step, output.Output, output.ContextUpdates)
 }
 
+// beginOwnedTaskTx starts a transaction for recording a claimed task's result
+// and fences it with fenceTaskTx. On error the transaction is already rolled
+// back; errTaskOwnershipLost means the result must be discarded.
+func (s *Service) beginOwnedTaskTx(ctx context.Context, task WorkflowTask, purpose string) (*sql.Tx, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin %s transaction: %w", purpose, err)
+	}
+	if err := s.fenceTaskTx(ctx, tx, task, time.Now().UTC()); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	return tx, nil
+}
+
 // fenceTaskTx confirms, inside the caller's transaction, that this worker still
 // holds the claim it made on task. A claim is identified by the running status,
 // the lease owner and the attempt counter, which every new claim increments.
@@ -377,14 +392,11 @@ func (s *Service) applyTaskAction(ctx context.Context, taskID int64, action stri
 }
 
 func (s *Service) completeTask(ctx context.Context, task WorkflowTask, definition DefinitionDetails, step StepDefinition, output json.RawMessage, contextUpdates map[string]any) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginOwnedTaskTx(ctx, task, "task completion")
 	if err != nil {
-		return fmt.Errorf("begin task completion transaction: %w", err)
-	}
-	defer tx.Rollback()
-	if err := s.fenceTaskTx(ctx, tx, task, time.Now().UTC()); err != nil {
 		return err
 	}
+	defer tx.Rollback()
 
 	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
 	if err != nil {
@@ -544,14 +556,11 @@ func (s *Service) completeTask(ctx context.Context, task WorkflowTask, definitio
 }
 
 func (s *Service) delayTask(ctx context.Context, task WorkflowTask, step StepDefinition, runAt time.Time, state json.RawMessage) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginOwnedTaskTx(ctx, task, "task delay")
 	if err != nil {
-		return fmt.Errorf("begin task delay transaction: %w", err)
-	}
-	defer tx.Rollback()
-	if err := s.fenceTaskTx(ctx, tx, task, time.Now().UTC()); err != nil {
 		return err
 	}
+	defer tx.Rollback()
 
 	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
 	if err != nil {
@@ -619,14 +628,11 @@ func (s *Service) delayTask(ctx context.Context, task WorkflowTask, step StepDef
 }
 
 func (s *Service) waitTaskForSignal(ctx context.Context, task WorkflowTask, step StepDefinition, wait ActivitySignalWait) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginOwnedTaskTx(ctx, task, "task wait")
 	if err != nil {
-		return fmt.Errorf("begin task wait transaction: %w", err)
-	}
-	defer tx.Rollback()
-	if err := s.fenceTaskTx(ctx, tx, task, time.Now().UTC()); err != nil {
 		return err
 	}
+	defer tx.Rollback()
 
 	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
 	if err != nil {
@@ -695,14 +701,11 @@ func (s *Service) waitTaskForSignal(ctx context.Context, task WorkflowTask, step
 }
 
 func (s *Service) handleTaskFailure(ctx context.Context, task WorkflowTask, step StepDefinition, execErr error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginOwnedTaskTx(ctx, task, "task failure")
 	if err != nil {
-		return fmt.Errorf("begin task failure transaction: %w", err)
-	}
-	defer tx.Rollback()
-	if err := s.fenceTaskTx(ctx, tx, task, time.Now().UTC()); err != nil {
 		return err
 	}
+	defer tx.Rollback()
 
 	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
 	if err != nil {
@@ -832,14 +835,11 @@ func (s *Service) handleTaskFailure(ctx context.Context, task WorkflowTask, step
 }
 
 func (s *Service) failTaskNow(ctx context.Context, task WorkflowTask, cause error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginOwnedTaskTx(ctx, task, "terminal failure")
 	if err != nil {
-		return fmt.Errorf("begin terminal failure transaction: %w", err)
-	}
-	defer tx.Rollback()
-	if err := s.fenceTaskTx(ctx, tx, task, time.Now().UTC()); err != nil {
 		return err
 	}
+	defer tx.Rollback()
 
 	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
 	if err != nil {
