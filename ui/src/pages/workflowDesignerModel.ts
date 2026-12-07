@@ -198,7 +198,7 @@ function discoverOrderedStepIDs(nodeMap: Map<string, Node>, outgoingEdges: Map<s
     visited.add(currentID)
 
     const node = nodeMap.get(currentID)
-    if (!node || node.type !== 'activity') continue
+    if (node?.type !== 'activity') continue
     orderedStepIds.push(currentID)
 
     for (const edge of outgoingEdges.get(currentID) ?? []) {
