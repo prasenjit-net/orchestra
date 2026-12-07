@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -125,37 +126,72 @@ func (s *Service) CancelTask(ctx context.Context, taskID int64) (WorkflowTask, e
 	return s.applyTaskAction(ctx, taskID, "cancel")
 }
 
+// errTaskOwnershipLost reports that a task changed hands while this worker was
+// executing it: an operator canceled, paused or requeued it, or its lease
+// expired and another claim took over. The late result must be discarded.
+var errTaskOwnershipLost = errors.New("task is no longer owned by this worker")
+
+// RunOnce claims and runs at most one due task on the calling goroutine.
+// It reports whether a task was claimed. The worker pool started by Start
+// uses the same execution path; RunOnce is mainly for tests and tooling.
 func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 	task, claimed, err := s.claimNextTask(ctx)
 	if err != nil || !claimed {
 		return claimed, err
 	}
+	return true, s.processClaimedTask(ctx, task)
+}
 
-	instance, err := s.GetWorkflow(ctx, task.WorkflowID)
-	if err != nil {
-		return true, s.failTaskNow(ctx, task, err)
+// runClaimedTask is the worker-pool entry point for a claimed task.
+func (s *Service) runClaimedTask(ctx context.Context, task WorkflowTask) {
+	if err := s.processClaimedTask(ctx, task); err != nil {
+		s.logger.Error("process workflow task", "taskId", task.ID, "workflowId", task.WorkflowID, "error", err)
 	}
-	details, err := s.GetDefinitionVersion(ctx, instance.DefinitionID, instance.DefinitionVersion)
+}
+
+func (s *Service) processClaimedTask(ctx context.Context, task WorkflowTask) error {
+	err := s.executeClaimedTask(ctx, task)
+	if errors.Is(err, errTaskOwnershipLost) {
+		s.logger.Info("discarding result of task that is no longer owned by this worker",
+			"taskId", task.ID, "workflowId", task.WorkflowID, "stepName", task.StepName)
+		return nil
+	}
+	return err
+}
+
+// executeClaimedTask runs the activity for a claimed task and records the
+// outcome. ctx bounds the activity itself: canceling it (forced shutdown)
+// interrupts the activity and releases the task back to pending. Database
+// reads and result writes use a context that ignores that cancellation, so
+// an interrupted run is never recorded as a step failure.
+func (s *Service) executeClaimedTask(ctx context.Context, task WorkflowTask) error {
+	writeCtx := context.WithoutCancel(ctx)
+	instance, err := s.GetWorkflow(writeCtx, task.WorkflowID)
 	if err != nil {
-		return true, s.failTaskNow(ctx, task, err)
+		return s.failTaskNow(writeCtx, task, err)
+	}
+	details, err := s.GetDefinitionVersion(writeCtx, instance.DefinitionID, instance.DefinitionVersion)
+	if err != nil {
+		return s.failTaskNow(writeCtx, task, err)
 	}
 	if task.StepIndex < 0 || task.StepIndex >= len(details.Document.Steps) {
-		return true, s.failTaskNow(ctx, task, fmt.Errorf("step index %d out of range", task.StepIndex))
+		return s.failTaskNow(writeCtx, task, fmt.Errorf("step index %d out of range", task.StepIndex))
 	}
 
 	step := details.Document.Steps[task.StepIndex]
 	activity := s.activities[step.Activity]
 	if activity == nil {
-		return true, s.failTaskNow(ctx, task, fmt.Errorf("activity %q is not registered", step.Activity))
+		return s.failTaskNow(writeCtx, task, fmt.Errorf("activity %q is not registered", step.Activity))
 	}
 	resolvedInput, err := resolveStepInput(step.Input, instance.Context)
 	if err != nil {
-		return true, s.failTaskNow(ctx, task, err)
+		return s.failTaskNow(writeCtx, task, err)
 	}
 	step.Input = resolvedInput
 	signalSnapshot := signalSnapshotForStep(step, instance.Context)
 
-	output, execErr := activity.Execute(ctx, ActivityExecutionRequest{
+	execCtx, stopLeaseRenewal := s.keepTaskLease(ctx, task)
+	output, execErr := activity.Execute(execCtx, ActivityExecutionRequest{
 		WorkflowID:        task.WorkflowID,
 		DefinitionID:      details.ID,
 		DefinitionVersion: details.ActiveVersion,
@@ -163,20 +199,231 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 		Task:              task,
 		Now:               time.Now().UTC(),
 		SignalSnapshot:    signalSnapshot,
+		HTTPTransport:     s.egressTransport,
 	})
+	if stopLeaseRenewal() {
+		return errTaskOwnershipLost
+	}
 
 	if execErr != nil {
-		return true, s.handleTaskFailure(ctx, task, step, execErr)
+		if ctx.Err() != nil {
+			return s.releaseInterruptedTask(writeCtx, task, step)
+		}
+		return s.handleTaskFailure(writeCtx, task, step, execErr)
 	}
 
 	if output.DelayUntil != nil {
-		return true, s.delayTask(ctx, task, step, *output.DelayUntil, output.State)
+		return s.delayTask(writeCtx, task, step, *output.DelayUntil, output.State)
 	}
 	if output.WaitForSignal != nil {
-		return true, s.waitTaskForSignal(ctx, task, step, *output.WaitForSignal)
+		return s.waitTaskForSignal(writeCtx, task, step, *output.WaitForSignal)
 	}
 
-	return true, s.completeTask(ctx, task, details, step, output.Output, output.ContextUpdates)
+	return s.completeTask(writeCtx, task, details, step, output.Output, output.ContextUpdates)
+}
+
+// releaseInterruptedTask returns a task whose activity was interrupted by a
+// forced worker shutdown to pending, without consuming a retry attempt, so
+// another worker can run it immediately instead of waiting for the lease.
+func (s *Service) releaseInterruptedTask(ctx context.Context, task WorkflowTask, step StepDefinition) error {
+	tx, err := s.beginOwnedTaskTx(ctx, task, "task release")
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC()
+
+	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
+	if err != nil {
+		return err
+	}
+	sequence, err := s.appendEventTx(ctx, tx, instance.ID, instance.LastEventSequence, "ActivityInterrupted", map[string]any{
+		"taskId":    task.ID,
+		"stepIndex": task.StepIndex,
+		"stepName":  step.Name,
+		"activity":  step.Activity,
+		"reason":    "worker shutdown",
+	})
+	if err != nil {
+		return err
+	}
+
+	attempts := task.Attempts
+	if attempts > 0 {
+		attempts--
+	}
+	if _, err := s.execTxQuery(ctx, tx, `
+		UPDATE workflow_tasks
+		SET status = ?, attempts = ?, run_at = ?, lease_owner = '', lease_expires_at = NULL, updated_at = ?
+		WHERE id = ?
+	`, StatusPending, attempts, formatTime(now), formatTime(now), task.ID); err != nil {
+		return fmt.Errorf("release interrupted workflow task: %w", err)
+	}
+
+	instance.LastEventSequence = sequence
+	instance.NextRunAt = &now
+	instance.UpdatedAt = now
+	if err := s.updateInstanceTx(ctx, tx, instance, snapshotFromInstance(instance), nil); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit task release transaction: %w", err)
+	}
+
+	s.logger.Warn("released task interrupted by worker shutdown", "taskId", task.ID, "workflowId", task.WorkflowID)
+	s.emitLiveEvent(liveEventTaskUpdated, "task", fmt.Sprintf("%d", task.ID), map[string]any{
+		"taskId":     task.ID,
+		"workflowId": task.WorkflowID,
+		"status":     StatusPending,
+	})
+	s.emitOperationEvent(task.WorkflowID, "ActivityInterrupted", map[string]any{
+		"taskId":    task.ID,
+		"stepIndex": task.StepIndex,
+		"stepName":  step.Name,
+		"activity":  step.Activity,
+	})
+	return nil
+}
+
+// beginOwnedTaskTx starts a transaction for recording a claimed task's result
+// and fences it with fenceTaskTx. On error the transaction is already rolled
+// back; errTaskOwnershipLost means the result must be discarded.
+func (s *Service) beginOwnedTaskTx(ctx context.Context, task WorkflowTask, purpose string) (*sql.Tx, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin %s transaction: %w", purpose, err)
+	}
+	// Lock the run before the task, matching the order used by signal, cancel
+	// and task actions, so concurrent writers queue instead of deadlocking.
+	if err := s.lockWorkflowTx(ctx, tx, task.WorkflowID); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	if err := s.fenceTaskTx(ctx, tx, task, time.Now().UTC()); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	return tx, nil
+}
+
+// rowLockClause returns the clause that locks selected rows until the end of
+// the transaction on PostgreSQL. SQLite serializes writers on its single
+// connection and does not support row locks.
+func (s *Service) rowLockClause() string {
+	if s.dialect.IsPostgres() {
+		return " FOR UPDATE"
+	}
+	return ""
+}
+
+// lockWorkflowTx takes the run's row lock (PostgreSQL only) without reading it.
+func (s *Service) lockWorkflowTx(ctx context.Context, tx *sql.Tx, workflowID string) error {
+	if !s.dialect.IsPostgres() {
+		return nil
+	}
+	var id string
+	if err := s.queryRowTx(ctx, tx, `SELECT id FROM workflow_instances WHERE id = ? FOR UPDATE`, workflowID).Scan(&id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("lock workflow instance: %w", err)
+	}
+	return nil
+}
+
+// keepTaskLease extends the task's lease every LeaseDuration/3 while its
+// activity runs, so long activities are not requeued and executed a second
+// time. If a renewal finds that the claim is gone, it cancels the returned
+// context to stop the activity. The returned stop function ends renewal, waits
+// for the renewal goroutine to exit, and reports whether the lease was lost.
+func (s *Service) keepTaskLease(ctx context.Context, task WorkflowTask) (context.Context, func() bool) {
+	execCtx, cancel := context.WithCancel(ctx)
+	interval := s.cfg.LeaseDuration / 3
+	if interval <= 0 {
+		return execCtx, func() bool {
+			cancel()
+			return false
+		}
+	}
+
+	var lost atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-execCtx.Done():
+				return
+			case <-ticker.C:
+				owned, err := s.renewTaskLease(execCtx, task)
+				if err != nil {
+					if execCtx.Err() == nil {
+						s.logger.Warn("renew task lease", "taskId", task.ID, "workflowId", task.WorkflowID, "error", err)
+					}
+					continue
+				}
+				if !owned {
+					s.logger.Warn("task lease lost during execution; canceling activity",
+						"taskId", task.ID, "workflowId", task.WorkflowID, "stepName", task.StepName)
+					lost.Store(true)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
+	return execCtx, func() bool {
+		cancel()
+		<-done
+		return lost.Load()
+	}
+}
+
+// renewTaskLease pushes lease_expires_at forward if this worker's claim on the
+// task is still current. It reports false when the claim is gone.
+func (s *Service) renewTaskLease(ctx context.Context, task WorkflowTask) (bool, error) {
+	now := time.Now().UTC()
+	result, err := s.execDBQuery(ctx, `
+		UPDATE workflow_tasks
+		SET lease_expires_at = ?, updated_at = ?
+		WHERE id = ? AND status = ? AND lease_owner = ? AND attempts = ?
+	`, formatTime(now.Add(s.cfg.LeaseDuration)), formatTime(now), task.ID, StatusRunning, task.LeaseOwner, task.Attempts)
+	if err != nil {
+		return false, fmt.Errorf("renew workflow task lease: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("count renewed workflow task leases: %w", err)
+	}
+	return affected > 0, nil
+}
+
+// fenceTaskTx confirms, inside the caller's transaction, that this worker still
+// holds the claim it made on task. A claim is identified by the running status,
+// the lease owner and the attempt counter, which every new claim increments.
+// The guarded UPDATE also takes the row lock, so on PostgreSQL a concurrent
+// cancel or pause is serialized with the result being written.
+// It returns errTaskOwnershipLost when the claim is gone.
+func (s *Service) fenceTaskTx(ctx context.Context, tx *sql.Tx, task WorkflowTask, now time.Time) error {
+	result, err := s.execTxQuery(ctx, tx, `
+		UPDATE workflow_tasks
+		SET updated_at = ?
+		WHERE id = ? AND status = ? AND lease_owner = ? AND attempts = ?
+	`, formatTime(now), task.ID, StatusRunning, task.LeaseOwner, task.Attempts)
+	if err != nil {
+		return fmt.Errorf("verify workflow task ownership: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count workflow task ownership rows: %w", err)
+	}
+	if affected == 0 {
+		return errTaskOwnershipLost
+	}
+	return nil
 }
 
 func (s *Service) applyTaskAction(ctx context.Context, taskID int64, action string) (WorkflowTask, error) {
@@ -193,6 +440,13 @@ func (s *Service) applyTaskAction(ctx context.Context, taskID int64, action stri
 	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
 	if err != nil {
 		return WorkflowTask{}, err
+	}
+	if s.dialect.IsPostgres() {
+		// Re-read the task now that the run is locked: a result writer may
+		// have changed it between the first read and taking the lock.
+		if task, err = s.getTaskTx(ctx, tx, taskID); err != nil {
+			return WorkflowTask{}, err
+		}
 	}
 
 	now := time.Now().UTC()
@@ -310,17 +564,25 @@ func (s *Service) applyTaskAction(ctx context.Context, taskID int64, action stri
 	if err := s.updateInstanceTx(ctx, tx, instance, snapshotFromInstance(instance), nil); err != nil {
 		return WorkflowTask{}, err
 	}
+	if action == "cancel" {
+		if err := s.enqueueCallbackTx(ctx, tx, instance, now); err != nil {
+			return WorkflowTask{}, err
+		}
+	}
 
 	if err := tx.Commit(); err != nil {
 		return WorkflowTask{}, fmt.Errorf("commit task action transaction: %w", err)
+	}
+	if action == "cancel" && instance.CallbackURL != "" {
+		s.notifyCallbacks()
 	}
 
 	result, err := s.GetTask(ctx, taskID)
 	if err != nil {
 		return WorkflowTask{}, err
 	}
-	s.emitLiveEvent("task.updated", "task", fmt.Sprintf("%d", result.ID), result)
-	s.emitLiveEvent("workflow.updated", "workflow", result.WorkflowID, map[string]any{
+	s.emitLiveEvent(liveEventTaskUpdated, "task", fmt.Sprintf("%d", result.ID), result)
+	s.emitLiveEvent(liveEventWorkflowUpdated, "workflow", result.WorkflowID, map[string]any{
 		"workflowId": result.WorkflowID,
 		"status":     instance.Status,
 	})
@@ -335,9 +597,9 @@ func (s *Service) applyTaskAction(ctx context.Context, taskID int64, action stri
 }
 
 func (s *Service) completeTask(ctx context.Context, task WorkflowTask, definition DefinitionDetails, step StepDefinition, output json.RawMessage, contextUpdates map[string]any) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginOwnedTaskTx(ctx, task, "task completion")
 	if err != nil {
-		return fmt.Errorf("begin task completion transaction: %w", err)
+		return err
 	}
 	defer tx.Rollback()
 
@@ -409,6 +671,9 @@ func (s *Service) completeTask(ctx context.Context, task WorkflowTask, definitio
 		if err := s.updateInstanceTx(ctx, tx, instance, snapshotFromInstance(instance), output); err != nil {
 			return err
 		}
+		if err := s.enqueueCallbackTx(ctx, tx, instance, now); err != nil {
+			return err
+		}
 	} else {
 		nextStep := definition.Document.Steps[nextStepIndex]
 		if selectedTransition != nil {
@@ -469,20 +734,10 @@ func (s *Service) completeTask(ctx context.Context, task WorkflowTask, definitio
 			"stepName":  step.Name,
 		})
 		if instance.CallbackURL != "" {
-			callbackURL := instance.CallbackURL
-			workflowID := task.WorkflowID
-			go func() {
-				completed, err := s.GetWorkflow(context.Background(), workflowID)
-				if err != nil {
-					s.logger.Error("callback: fetch completed instance", "workflowId", workflowID, "error", err)
-					return
-				}
-				completed.CallbackURL = callbackURL
-				s.deliverCallback(completed)
-			}()
+			s.notifyCallbacks()
 		}
 	} else {
-		s.emitLiveEvent("workflow.updated", "workflow", task.WorkflowID, map[string]any{
+		s.emitLiveEvent(liveEventWorkflowUpdated, "workflow", task.WorkflowID, map[string]any{
 			"workflowId": task.WorkflowID,
 			"status":     StatusRunning,
 			"stepIndex":  nextStepIndex,
@@ -499,9 +754,9 @@ func (s *Service) completeTask(ctx context.Context, task WorkflowTask, definitio
 }
 
 func (s *Service) delayTask(ctx context.Context, task WorkflowTask, step StepDefinition, runAt time.Time, state json.RawMessage) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginOwnedTaskTx(ctx, task, "task delay")
 	if err != nil {
-		return fmt.Errorf("begin task delay transaction: %w", err)
+		return err
 	}
 	defer tx.Rollback()
 
@@ -549,13 +804,13 @@ func (s *Service) delayTask(ctx context.Context, task WorkflowTask, step StepDef
 		return fmt.Errorf("commit task delay transaction: %w", err)
 	}
 
-	s.emitLiveEvent("task.updated", "task", fmt.Sprintf("%d", task.ID), map[string]any{
+	s.emitLiveEvent(liveEventTaskUpdated, "task", fmt.Sprintf("%d", task.ID), map[string]any{
 		"taskId":     task.ID,
 		"workflowId": task.WorkflowID,
 		"status":     StatusPending,
 		"runAt":      formatTime(runAt),
 	})
-	s.emitLiveEvent("workflow.updated", "workflow", task.WorkflowID, map[string]any{
+	s.emitLiveEvent(liveEventWorkflowUpdated, "workflow", task.WorkflowID, map[string]any{
 		"workflowId": task.WorkflowID,
 		"status":     StatusRunning,
 	})
@@ -571,9 +826,9 @@ func (s *Service) delayTask(ctx context.Context, task WorkflowTask, step StepDef
 }
 
 func (s *Service) waitTaskForSignal(ctx context.Context, task WorkflowTask, step StepDefinition, wait ActivitySignalWait) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginOwnedTaskTx(ctx, task, "task wait")
 	if err != nil {
-		return fmt.Errorf("begin task wait transaction: %w", err)
+		return err
 	}
 	defer tx.Rollback()
 
@@ -629,13 +884,13 @@ func (s *Service) waitTaskForSignal(ctx context.Context, task WorkflowTask, step
 		return fmt.Errorf("commit task wait transaction: %w", err)
 	}
 
-	s.emitLiveEvent("task.updated", "task", fmt.Sprintf("%d", task.ID), map[string]any{
+	s.emitLiveEvent(liveEventTaskUpdated, "task", fmt.Sprintf("%d", task.ID), map[string]any{
 		"taskId":     task.ID,
 		"workflowId": task.WorkflowID,
 		"status":     StatusWaiting,
 		"signalName": wait.SignalName,
 	})
-	s.emitLiveEvent("workflow.updated", "workflow", task.WorkflowID, map[string]any{
+	s.emitLiveEvent(liveEventWorkflowUpdated, "workflow", task.WorkflowID, map[string]any{
 		"workflowId": task.WorkflowID,
 		"status":     StatusRunning,
 	})
@@ -644,9 +899,9 @@ func (s *Service) waitTaskForSignal(ctx context.Context, task WorkflowTask, step
 }
 
 func (s *Service) handleTaskFailure(ctx context.Context, task WorkflowTask, step StepDefinition, execErr error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginOwnedTaskTx(ctx, task, "task failure")
 	if err != nil {
-		return fmt.Errorf("begin task failure transaction: %w", err)
+		return err
 	}
 	defer tx.Rollback()
 
@@ -728,20 +983,26 @@ func (s *Service) handleTaskFailure(ctx context.Context, task WorkflowTask, step
 		if err := s.updateInstanceTx(ctx, tx, instance, snapshotFromInstance(instance), nil); err != nil {
 			return err
 		}
+		if err := s.enqueueCallbackTx(ctx, tx, instance, now); err != nil {
+			return err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit task failure transaction: %w", err)
 	}
+	if task.Attempts >= task.MaxAttempts && instance.CallbackURL != "" {
+		s.notifyCallbacks()
+	}
 
 	if task.Attempts < task.MaxAttempts {
-		s.emitLiveEvent("task.updated", "task", fmt.Sprintf("%d", task.ID), map[string]any{
+		s.emitLiveEvent(liveEventTaskUpdated, "task", fmt.Sprintf("%d", task.ID), map[string]any{
 			"taskId":     task.ID,
 			"workflowId": task.WorkflowID,
 			"status":     StatusPending,
 			"error":      execErr.Error(),
 		})
-		s.emitLiveEvent("workflow.updated", "workflow", task.WorkflowID, map[string]any{
+		s.emitLiveEvent(liveEventWorkflowUpdated, "workflow", task.WorkflowID, map[string]any{
 			"workflowId": task.WorkflowID,
 			"status":     StatusRunning,
 			"error":      execErr.Error(),
@@ -754,13 +1015,13 @@ func (s *Service) handleTaskFailure(ctx context.Context, task WorkflowTask, step
 			"error":     execErr.Error(),
 		})
 	} else {
-		s.emitLiveEvent("task.failed", "task", fmt.Sprintf("%d", task.ID), map[string]any{
+		s.emitLiveEvent(liveEventTaskFailed, "task", fmt.Sprintf("%d", task.ID), map[string]any{
 			"taskId":     task.ID,
 			"workflowId": task.WorkflowID,
 			"status":     StatusFailed,
 			"error":      execErr.Error(),
 		})
-		s.emitLiveEvent("workflow.failed", "workflow", task.WorkflowID, map[string]any{
+		s.emitLiveEvent(liveEventWorkflowFailed, "workflow", task.WorkflowID, map[string]any{
 			"workflowId": task.WorkflowID,
 			"status":     StatusFailed,
 			"error":      execErr.Error(),
@@ -778,9 +1039,9 @@ func (s *Service) handleTaskFailure(ctx context.Context, task WorkflowTask, step
 }
 
 func (s *Service) failTaskNow(ctx context.Context, task WorkflowTask, cause error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginOwnedTaskTx(ctx, task, "terminal failure")
 	if err != nil {
-		return fmt.Errorf("begin terminal failure transaction: %w", err)
+		return err
 	}
 	defer tx.Rollback()
 
@@ -816,17 +1077,23 @@ func (s *Service) failTaskNow(ctx context.Context, task WorkflowTask, cause erro
 	if err := s.updateInstanceTx(ctx, tx, instance, snapshotFromInstance(instance), nil); err != nil {
 		return err
 	}
+	if err := s.enqueueCallbackTx(ctx, tx, instance, now); err != nil {
+		return err
+	}
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit terminal failure transaction: %w", err)
 	}
-	s.emitLiveEvent("task.failed", "task", fmt.Sprintf("%d", task.ID), map[string]any{
+	if instance.CallbackURL != "" {
+		s.notifyCallbacks()
+	}
+	s.emitLiveEvent(liveEventTaskFailed, "task", fmt.Sprintf("%d", task.ID), map[string]any{
 		"taskId":     task.ID,
 		"workflowId": task.WorkflowID,
 		"status":     StatusFailed,
 		"error":      cause.Error(),
 	})
-	s.emitLiveEvent("workflow.failed", "workflow", task.WorkflowID, map[string]any{
+	s.emitLiveEvent(liveEventWorkflowFailed, "workflow", task.WorkflowID, map[string]any{
 		"workflowId": task.WorkflowID,
 		"status":     StatusFailed,
 		"error":      cause.Error(),
@@ -854,8 +1121,7 @@ func (s *Service) claimNextTask(ctx context.Context) (WorkflowTask, bool, error)
 		FROM workflow_tasks
 		WHERE (status = ? AND run_at <= ?) OR (status = ? AND run_at <= ?)
 		ORDER BY run_at ASC, id ASC
-		LIMIT 1
-	`, StatusPending, formatTime(now), StatusWaiting, formatTime(now))
+		LIMIT 1`+s.claimLockClause(), StatusPending, formatTime(now), StatusWaiting, formatTime(now))
 	if err != nil {
 		return WorkflowTask{}, false, fmt.Errorf("select runnable workflow task: %w", err)
 	}
@@ -876,11 +1142,15 @@ func (s *Service) claimNextTask(ctx context.Context) (WorkflowTask, bool, error)
 	}
 
 	leaseExpiresAt := now.Add(s.cfg.LeaseDuration)
+	// The claim must accept every status the SELECT above can return. A waiting
+	// task becomes runnable when its signal timeout passes; if the claim only
+	// matched pending rows it would be selected first on every poll and never
+	// claimed, which would stop the queue (review item R-01).
 	result, err := s.execTxQuery(ctx, tx, `
 		UPDATE workflow_tasks
 		SET status = ?, attempts = attempts + 1, lease_owner = ?, lease_expires_at = ?, executed_by = ?, updated_at = ?
-		WHERE id = ? AND status = ?
-	`, StatusRunning, s.workerID, formatTime(leaseExpiresAt), s.workerID, formatTime(now), task.ID, StatusPending)
+		WHERE id = ? AND status IN (?, ?)
+	`, StatusRunning, s.workerID, formatTime(leaseExpiresAt), s.workerID, formatTime(now), task.ID, StatusPending, StatusWaiting)
 	if err != nil {
 		return WorkflowTask{}, false, fmt.Errorf("claim workflow task: %w", err)
 	}
@@ -903,6 +1173,15 @@ func (s *Service) claimNextTask(ctx context.Context) (WorkflowTask, bool, error)
 	task.LeaseExpiresAt = &leaseExpiresAt
 	task.UpdatedAt = now
 	return task, true, nil
+}
+
+// claimLockClause makes concurrent claimers on PostgreSQL skip a row another
+// worker is claiming instead of selecting it and losing the conditional update.
+func (s *Service) claimLockClause() string {
+	if s.dialect.IsPostgres() {
+		return " FOR UPDATE SKIP LOCKED"
+	}
+	return ""
 }
 
 func (s *Service) GetTask(ctx context.Context, taskID int64) (WorkflowTask, error) {
@@ -1040,11 +1319,20 @@ func scanWorkflowTask(scanner interface{ Scan(...any) error }) (WorkflowTask, er
 	); err != nil {
 		return WorkflowTask{}, fmt.Errorf("scan workflow task: %w", err)
 	}
-	task.RunAt = mustParseTime(runAt)
+	// Task timestamps drive scheduling and are written back by task actions,
+	// so an unparseable value is an error: silently using the zero time would
+	// make the task immediately due or rewrite run_at as year 1.
+	var err error
+	if task.RunAt, err = parseStoredTime(runAt); err != nil {
+		return WorkflowTask{}, fmt.Errorf("scan workflow task %d run_at: %w", task.ID, err)
+	}
 	task.LastError = lastError.String
 	task.LeaseOwner = leaseOwner.String
-	if leaseExpires.Valid {
-		parsed := mustParseTime(leaseExpires.String)
+	if leaseExpires.Valid && leaseExpires.String != "" {
+		parsed, err := parseStoredTime(leaseExpires.String)
+		if err != nil {
+			return WorkflowTask{}, fmt.Errorf("scan workflow task %d lease_expires_at: %w", task.ID, err)
+		}
 		task.LeaseExpiresAt = &parsed
 	}
 	task.State = json.RawMessage(state.String)

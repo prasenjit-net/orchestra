@@ -190,7 +190,7 @@ func (s *Service) ExploreMCPServer(ctx context.Context, id string) (MCPServer, e
 		return MCPServer{}, err
 	}
 
-	httpClient := &http.Client{Timeout: 30 * time.Second}
+	httpClient := &http.Client{Timeout: 30 * time.Second, Transport: s.egressTransport}
 	sess, tools, err := ConnectMCPServer(ctx, httpClient, srv.URL, srv.Headers)
 	if err != nil {
 		return MCPServer{}, fmt.Errorf("explore mcp server: %w", err)

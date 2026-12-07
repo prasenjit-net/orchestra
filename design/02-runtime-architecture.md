@@ -63,25 +63,31 @@ share one live bus with the WebSocket handler.
 
 ## Worker loop
 
-`workflow.Service.Start` starts one goroutine with a poll ticker and a buffered wake
-channel. Each pass:
+`workflow.Service.Start(ctx, node.maxConcurrentTasks)` starts one dispatcher goroutine
+with a poll ticker and a buffered wake channel. The dispatcher:
 
-1. Requeues running tasks whose lease has expired.
-2. Calls `RunOnce` up to 16 times.
-3. Stops the pass as soon as no runnable task is found or an error occurs.
+1. Requeues running tasks whose lease has expired, on every poll tick.
+2. Claims due tasks one at a time while a slot is free, up to `node.maxConcurrentTasks`
+   (minimum 1), and runs each claimed task on its own goroutine.
+3. Stops claiming as soon as no runnable task is found, the slots are full, or an error
+   occurs.
 
-Newly scheduled work sends a non-blocking wake signal so execution need not wait for
-the next poll interval. Duplicate wake signals are intentionally coalesced.
+A finished task frees its slot and wakes the dispatcher. Newly scheduled work also sends
+a non-blocking wake signal, so execution need not wait for the next poll interval.
+Duplicate wake signals are intentionally coalesced.
 
-### Current concurrency behavior
+### Concurrency behavior
 
-Task execution inside one service is sequential. `node.maxConcurrentTasks` is recorded
-as node metadata but is not currently used to create a worker pool. Multiple worker
-processes can execute concurrently, but the claim algorithm does not use PostgreSQL
-`FOR UPDATE SKIP LOCKED`; it relies on a conditional update to let only one contender
-claim a selected pending task.
+Each worker process runs up to `node.maxConcurrentTasks` activities at once. While an
+activity runs, its lease is renewed (see `03-workflow-engine.md`). Claims are made
+serially by the dispatcher, so goroutines in one process never contend for the same row.
+Multiple worker processes can execute concurrently. On PostgreSQL, claims select with
+`FOR UPDATE SKIP LOCKED`, so workers skip a row another worker is claiming; a
+conditional update still guarantees a single owner. See `04-persistence-model.md` for
+the run-then-task lock order used by result writers.
 
-This is an important current limitation, not a promised concurrency control.
+With SQLite, the single database connection serializes claims, renewals and result
+writes, but activities themselves run in parallel. There are no per-activity limits.
 
 ## Node identity and health
 
@@ -128,9 +134,13 @@ HTTP servers receive graceful shutdown with `server.shutdownTimeout`. The node r
 removed through deferred cleanup, owned resources are closed, and a restart request
 re-executes the current binary.
 
-Activities already running receive cancellation through the worker context. External
-systems may still have accepted a request before cancellation; recovery therefore uses
-leases and idempotency rather than assuming cancellation reverses side effects.
+Canceling the worker context stops new claims, but running activities are not
+canceled. Shutdown waits for them until `server.shutdownTimeout`. Activities still
+running at the deadline are canceled, and their tasks are returned to `pending` without
+using an attempt, with an `ActivityInterrupted` event, so another worker can run them
+without waiting for the lease. External systems may still have accepted a request
+before cancellation; recovery therefore uses leases and idempotency rather than
+assuming cancellation reverses side effects.
 
 ## Multi-node topology
 
@@ -148,11 +158,23 @@ All nodes require database access. Worker nodes also require activity credential
 network access to downstream systems. There is no worker gRPC channel, config sync, or
 controller-owned dispatch queue.
 
+### Cross-node live events
+
+With PostgreSQL, workflow live events are relayed between nodes with
+`LISTEN/NOTIFY` (`internal/liverelay`). Every node sends the workflow events it emits
+with `pg_notify` on the `orchestra_live_events` channel, tagged with its node ID.
+Controller nodes keep one dedicated connection that listens on that channel and
+republish other nodes' events on their local bus. Events over PostgreSQL's
+notification size limit are trimmed to their type, entity and identifying fields.
+After the listener reconnects, it publishes `missed_events` for workflows, tasks,
+operations and the queue so browsers refetch. Health events stay node-local.
+
 ### Distributed caveats
 
-- The live bus is process-local. Events emitted by a worker are not forwarded to a
-  WebSocket connected to another controller. Browser queries still observe durable
-  state when they refetch.
+- The live bus is process-local, but with PostgreSQL workflow events are relayed
+  between nodes through `LISTEN/NOTIFY` (see "Cross-node live events" below), so
+  browsers on any controller see work done by other nodes. Relay delivery is best
+  effort; browser queries still observe durable state when they refetch.
 - Node heartbeats are shared through the database and are visible to every controller.
 - Session and authorization state are database-backed and can be shared by controllers.
 - In-process wake signals do not wake other worker processes; their poll interval bounds

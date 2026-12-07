@@ -64,32 +64,18 @@ Before adding infrastructure, prefer:
 
 ## Current distributed-runtime limitations
 
-### Process-local live bus
+### Best-effort live events
 
-WebSocket events do not cross process boundaries. A worker commit may not notify a
-browser connected to a controller process. A production-grade enhancement would use a
-database-backed notification/outbox or message broker while preserving REST as the
-canonical state source.
+With PostgreSQL, live events cross nodes through `LISTEN/NOTIFY`, but they are not
+durable: events sent while a controller's listener is reconnecting are lost (the
+listener then asks browsers to refetch), and a full relay queue drops events. The
+channel name is fixed, so separate installations sharing one database see each other's
+live events. REST remains the source of truth.
 
-### Sequential worker execution
+### Worker pool limits
 
-One workflow service executes tasks sequentially, up to 16 per pass.
-`node.maxConcurrentTasks` is metadata only. A worker-pool design must define lease
-renewal, cancellation, shutdown draining, per-activity limits, and testable backpressure
-before enabling concurrency.
-
-### Claim contention
-
-PostgreSQL claims do not currently use `FOR UPDATE SKIP LOCKED`. Conditional update
-prevents two workers from owning one pending row, but contenders can select the same row
-and reduce throughput. Any optimization must retain SQLite behavior and conditional
-ownership safety.
-
-### No lease renewal
-
-Long-running activities can outlive the lease and be duplicated. A renewal design needs
-task-scoped heartbeat ownership and must stop renewing immediately on cancellation or
-loss of ownership.
+Each worker process runs up to `node.maxConcurrentTasks` tasks at once. There are no
+per-activity or per-workflow limits, so one workflow can occupy every slot.
 
 ### Shared secrets on workers
 
@@ -97,18 +83,11 @@ Workers connect directly to the database and integrations. There is no DB-free w
 gRPC gateway, or controller config sync. Remote/untrusted worker environments are not a
 supported security boundary.
 
-### No durable callback outbox
+### Callback operator controls
 
-Completion callbacks are asynchronous best effort after commit. Durable delivery needs
-an outbox table, retry policy, idempotency key, status history, and operator controls.
-Callbacks currently cover successful completion only, not failure or cancellation.
-
-### Timed signal waits do not self-resume
-
-Signal waits persist their timeout in `run_at`, and the scheduler selects expired
-waiting rows. The conditional claim update currently accepts only `pending` status, so
-an expired `waiting` task is not promoted to `running`. A fix needs an atomic transition
-for due waiting tasks plus timeout-focused workflow tests.
+Callbacks are delivered from a durable outbox with a fixed retry schedule. There is no
+API or UI to inspect outbox rows, re-send a `failed` callback, or configure the retry
+policy.
 
 ## Current security/product limitations
 
@@ -122,19 +101,10 @@ for due waiting tasks plus timeout-focused workflow tests.
 
 ## Configuration mismatches requiring care
 
-### `workflow.scriptEnabled`
-
-The DB-backed script activity is registered unconditionally. Until code changes, this
-flag is not an execution kill switch.
-
 ### `webhook.enabled`
 
 The external router is mounted regardless of this parsed field. Network controls and
 `authenticationMode = required` remain necessary.
-
-### `node.maxConcurrentTasks`
-
-The value is advertised in the node table and UI but does not control a semaphore.
 
 These mismatches should either be implemented fully or removed in a future compatibility
 change. Documentation and UI must not imply enforcement that does not exist.
@@ -157,9 +127,8 @@ the available primitives.
 Potential future capabilities should be tracked in issues/ADRs with explicit status and
 acceptance criteria, for example:
 
-- cross-process event distribution;
-- concurrent worker pool and lease renewal;
-- durable external-effect outbox;
+- per-activity and per-workflow concurrency limits;
+- durable outbox for activity side effects;
 - OIDC/MFA and secret-manager integration;
 - tenant/workflow-scoped user authorization;
 - metrics and tracing;

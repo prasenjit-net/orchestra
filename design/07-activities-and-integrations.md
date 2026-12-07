@@ -53,7 +53,11 @@ status. JSON bodies are encoded and content type is inferred. Responses include 
 headers, and bounded body content; response bodies are limited to 1 MiB.
 
 Target URL validation rejects unsupported or unsafe forms according to the activity
-validator. The activity uses a per-request timeout and propagates workflow cancellation.
+validator, and every connection goes through the `workflow.egress` policy (see
+`06-security.md`); a blocked address fails the step with an error naming the address and
+the `allowCIDRs` setting. Activities must make outbound HTTP calls through
+`ActivityExecutionRequest.HTTPTransport`. The activity uses a per-request timeout and
+propagates workflow cancellation.
 Aliases rewrite their provider-specific URL field into the base HTTP contract.
 
 External HTTP operations are at-least-once because a lease may expire after the remote
@@ -86,10 +90,9 @@ Predeclared values/modules include immutable `input`, step metadata, JSON helper
 string helpers, collection helpers, workflow identity/failure helper, and assertions.
 There is no filesystem, process, socket, or arbitrary Go API access.
 
-The service currently registers the DB-backed script activity unconditionally so saved
-scripts remain executable. Consequently `workflow.scriptEnabled` does not currently
-disable runtime execution even though it remains in configuration. Operators must not
-treat that flag as a security boundary until implementation is aligned.
+The script activity is always available and resolves saved scripts from the database.
+Its safety rests on the sandbox and the `workflow.script*` resource limits, not on a
+configuration switch. Who can author scripts is controlled by resource permissions.
 
 ## Agent model
 

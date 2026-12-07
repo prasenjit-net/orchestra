@@ -66,6 +66,7 @@ HTTP request
 | `internal/webhooks` | `CallbackAllowlist` — regex-based URL allowlist used to validate callback URLs on external workflow starts. |
 | `internal/workflow` | Core engine: SQLite-backed state machine, task poller, activity execution, signals, AI prompt enhancement. |
 | `internal/livebus` | In-process pub/sub (`Bus`). Backend publishes events; `/api/ws` streams them to browsers via WebSocket. |
+| `internal/liverelay` | PostgreSQL `LISTEN/NOTIFY` relay that carries workflow live events between nodes sharing one database. |
 | `internal/logging` | `slog`-based structured logger. |
 | `internal/version` | Version info injected at link time via `-ldflags`. |
 
@@ -117,11 +118,11 @@ At runtime, a **workflow instance** moves through steps by executing **tasks** (
 
 **Signals** (`WorkflowSignal`) are delivered externally via `POST /workflows/{id}/signals` or `POST /ext/webhook/{id}/signal`. Tasks in `waiting` status (produced by `wait_signal` activity) are woken when a matching signal arrives.
 
-**Callbacks**: when a workflow is started via `/ext/webhook/{id}/start` with an `X-Callback-URL` header, the engine delivers the final result to that URL via HTTP POST after the run completes (3 retries: 0/5/15/45 s). The URL must match the `webhook.callbackAllowlist` regex patterns in config.
+**Callbacks**: when a workflow is started via `/ext/webhook/{id}/start` with an `X-Callback-URL` header, the terminal transition (completed, failed or canceled) queues a row in the `workflow_callbacks` outbox, and worker nodes deliver it via HTTP POST with retries (attempts at 0/5/15/45 s), surviving restarts. The URL must match the `webhook.callbackAllowlist` regex patterns in config.
 
 **Initial context**: `StartWorkflowWithInput` accepts an `input map[string]any` stored as `context.input.*` so workflow steps can reference it as `{{input.fieldName}}`.
 
-**Activities** implement the `Activity` interface (`Descriptor() + Execute()`). Built-ins live in `activities.go` and `catalog_activities.go`. The `script` activity runs sandboxed Starlark (`go.starlark.net`); it is disabled by default (`workflow.scriptEnabled: false`).
+**Activities** implement the `Activity` interface (`Descriptor() + Execute()`). Built-ins live in `activities.go` and `catalog_activities.go`. The `script` activity runs sandboxed Starlark (`go.starlark.net`) with no filesystem, network or process access, bounded by the `workflow.script*` limits; it is always available.
 
 **AI enhancement**: `Service.EnhancePrompt(ctx, draft)` in `ai_enhance.go` calls GPT-4o with a meta system prompt to rewrite an agent system prompt draft. Requires `workflow.openaiAPIKey`.
 
@@ -162,7 +163,6 @@ devProxyURL = "http://localhost:5173"   # used when --dev flag is passed
 
 [workflow]
 databasePath  = "data/workflows.db"
-scriptEnabled = false                   # enable to use the starlark script activity
 openaiAPIKey  = ""                      # or set APP_WORKFLOW_OPENAI_API_KEY
 
 [webhook]

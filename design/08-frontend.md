@@ -95,8 +95,9 @@ The browser live client:
 - tolerates malformed events;
 - exposes connection status for UI indication.
 
-Because live events are process-local, multi-controller deployments must not rely on
-push alone. Page entry, focus, user refresh, and mutation invalidation remain required.
+Live events reach every controller in PostgreSQL deployments, but delivery is best
+effort, so the UI must not rely on push alone. Page entry, focus, user refresh, and
+mutation invalidation remain required.
 
 ## Workflow designer
 

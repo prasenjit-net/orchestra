@@ -87,13 +87,14 @@ Malformed or unknown tool calls are likewise represented in conversation context
 
 ### Callback failure
 
-The run remains terminal because callback delivery happens after completion commit.
-Callback status records success/failure, but there is no durable callback outbox or
-automatic retry queue. Consumers needing guaranteed delivery should poll the result API
-or the application should gain an outbox before relying on callbacks.
+The run stays terminal regardless of callback outcome. Callbacks are queued in the
+`workflow_callbacks` outbox and retried by workers (attempts after 0, 5, 15 and 45 s),
+including across restarts. The run's `callback_status` shows `pending`, `delivered` or
+`failed`; the outbox row keeps the attempt count and last error.
 
-Callbacks are currently emitted only for successfully completed runs. Failure and
-cancellation are observable through polling and authenticated APIs, not callbacks.
+Callbacks are sent for completed, failed and canceled runs. A callback marked `failed`
+is not retried automatically; consumers that must not miss a result should also poll
+the result API.
 
 ### WebSocket interruption
 
@@ -123,16 +124,18 @@ Important controls and limits:
 | Activity HTTP response | 1 MiB |
 | MCP SSE line buffer | 1 MiB |
 | Script source/output/steps | Configurable, defaults 16 KiB/256 KiB/25,000 |
-| API request timeout | 30 seconds at `/api` router |
+| API request timeout | 30 seconds at `/api` router (WebSocket stream exempt) |
+| AI / MCP request timeout | 3 minutes for enhance-prompt, script-assist and MCP explore |
+| Live-stream write timeout | 10 seconds per event |
 | AI HTTP request | Provider client timeout |
-| Tasks per worker pass | 16 sequential attempts |
+| Concurrent tasks per worker process | `node.maxConcurrentTasks` (default 4) |
 | SQLite connections | 1 |
 | PostgreSQL pool | 25 open, 5 idle per process |
 
 Increasing worker process count increases PostgreSQL connections and claim contention.
-`node.maxConcurrentTasks` is currently informational and should not be used for capacity
-calculation. Effective throughput is one activity at a time per worker process, bounded
-by downstream latency and poll scheduling.
+Each worker process runs up to `node.maxConcurrentTasks` activities at once. Raise it for
+I/O-bound workloads such as AI and HTTP steps. With SQLite, database work stays
+serialized on one connection, so very short activities gain little from a higher value.
 
 ## Maintenance jobs
 
@@ -202,10 +205,9 @@ on:
 
 ## Reliability limitations
 
-- No cross-process live event transport.
-- No lease heartbeat for long-running activities.
-- No durable outbox for callbacks or live events.
+- Cross-node live events are best effort (PostgreSQL `LISTEN/NOTIFY`, not durable).
+- No durable outbox for live events.
 - No exactly-once external side effects.
-- No process-local worker pool despite configured concurrency metadata.
+- No per-activity or per-workflow concurrency limits.
 - No first-class metrics, distributed tracing, or alert manager integration.
 - No workflow retention/archival job; database growth is operator-managed.

@@ -13,7 +13,10 @@ Go tests cover:
 - workflow definition validation, versioning, execution, retries, delays, signals,
   task actions, imports, and schemas;
 - SQLite behavior and workflow schema contracts;
-- PostgreSQL-specific SQL generation/DDL contracts where direct integration is not used;
+- PostgreSQL integration (`internal/workflow/postgres_test.go`): schema application,
+  end-to-end runs and callbacks, concurrent signals and completions, cancel racing a
+  completion, and parallel workers. These run when `ORCHESTRA_TEST_POSTGRES_URL` is
+  set and skip otherwise; each test uses its own schema;
 - authentication password hashing, sessions, roles, entitlements, API keys, rate limits,
   bootstrap, and user-management invariants;
 - route/middleware integration for login, CSRF, permission checks, external keys, and
@@ -99,7 +102,8 @@ Workflow engine changes should assert durable rows and observable API behavior f
 - context and end-output mapping;
 - version pinning and published-state checks;
 - task control actions;
-- callback status without coupling completion to delivery.
+- callback outbox delivery, retries, restart survival and allowlist enforcement,
+  without coupling completion to delivery.
 
 Tests should use deterministic clocks or bounded waits where available and avoid sleep as
 the only synchronization mechanism.
@@ -117,8 +121,20 @@ the only synchronization mechanism.
 7. Run backend tests.
 8. Compile the Go binary.
 
-Concurrent runs for the same ref are canceled. CI currently has no PostgreSQL service,
-browser test, race detector, vulnerability scan, or container smoke test.
+Concurrent runs for the same ref are canceled. The build job runs a PostgreSQL 16
+service container (trust authentication, reachable only from the job) and a separate
+"Test PostgreSQL integration" step that runs the PostgreSQL tests verbosely. CI currently has no browser test, race detector, vulnerability scan,
+or container smoke test.
+
+To run the PostgreSQL tests locally:
+
+```bash
+docker run -d --name orchestra-pg-test -p 127.0.0.1:55432:5432 \
+  -e POSTGRES_USER=orchestra -e POSTGRES_DB=orchestra_test -e POSTGRES_HOST_AUTH_METHOD=trust \
+  postgres:16-alpine
+ORCHESTRA_TEST_POSTGRES_URL='postgres://orchestra@127.0.0.1:55432/orchestra_test?sslmode=disable' \
+  go test ./internal/workflow/ -run TestPostgres
+```
 
 ## Static analysis and quality gates
 

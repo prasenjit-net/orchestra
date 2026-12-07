@@ -24,6 +24,7 @@ should prefer the names shown in `example.config.toml` and deployment examples.
 | `ui` | Vite development proxy URL |
 | `ai` | Provider credentials, endpoints, Copilot headers, shared proxy |
 | `workflow` | Enablement, database, polling/lease, and Starlark resource limits |
+| `workflow.egress` | Outbound address policy for HTTP steps, MCP and callbacks (`blockPrivateNetworks`, `allowCIDRs`, `denyCIDRs`; env `APP_WORKFLOW_EGRESS_ALLOW_CIDRS` / `_DENY_CIDRS`, comma-separated) |
 | `auth` | Session/cookie/bootstrap/audit/proxy settings |
 | `auth.apiKeys` | Key lifetime, usage write window, and rate limits |
 | `webhook` | External auth mode and callback allowlist |
@@ -118,9 +119,11 @@ The supplied Compose topology contains:
 - controller and worker health checks;
 - fixed node IDs and a shared internal network.
 
-This topology demonstrates role separation but does not solve cross-process live event
-propagation. Browser state can lag until REST refetch when a worker on another process
-commits a change.
+Workflow live events from the worker processes reach the controller through
+PostgreSQL `LISTEN/NOTIFY`, so browsers update without waiting for a refetch.
+Deployments that share one PostgreSQL database between separate Orchestra
+installations (for example in different schemas) also share the
+`orchestra_live_events` channel and see each other's live events.
 
 ## Reverse proxy
 
@@ -153,9 +156,6 @@ routes must be present there. There is no controller-to-worker secret synchroniz
 
 ## Configuration caveats
 
-- `node.maxConcurrentTasks` is advertised in node metadata but does not currently bound
-  a worker pool; per-process execution is sequential.
-- `workflow.scriptEnabled` does not currently disable the DB-backed script activity.
 - `webhook.enabled` is parsed but the external router is currently mounted regardless;
   use required authentication and network policy rather than relying on this flag.
 - `webhook.authenticationMode = audit` permits anonymous external operations and is only

@@ -93,8 +93,9 @@ running with `pendingSignals` and `nextRunAt` describing progress.
 
 ## Claim and lease protocol
 
-A worker transaction selects the earliest runnable pending task, then conditionally
-updates it from `pending` to `running`. The update increments attempts and writes:
+A worker transaction selects the earliest runnable task (a `pending` task that is due, or
+a `waiting` task whose signal timeout has passed), then conditionally updates it to
+`running`. The update increments attempts and writes:
 
 - `lease_owner` as the registered node ID;
 - `lease_expires_at` as now plus `workflow.leaseDuration`;
@@ -103,10 +104,20 @@ updates it from `pending` to `running`. The update increments attempts and write
 If another worker changed the row first, zero rows are updated and the claim is lost
 cleanly. Before each worker pass, expired running leases are returned to pending.
 
-The lease provides crash recovery, not exactly-once execution. A slow activity can
-continue after its lease expires because leases are not renewed during execution. A
-second worker may then repeat the task. Side-effecting activities and downstream APIs
-must use idempotency keys or equivalent deduplication where correctness requires it.
+While the activity runs, the worker renews the lease every `workflow.leaseDuration / 3`.
+Renewal is conditional on the claim still being current. If it finds the claim gone, it
+cancels the activity's context and the result is discarded.
+
+A claim is identified by `status = 'running'`, `lease_owner` and `attempts` (which every
+claim increments). Every transaction that records a result starts with a guarded update
+on those columns. If an operator canceled, paused or requeued the task, or another claim
+took over, the transaction rolls back and the late result is discarded.
+
+The lease provides crash recovery, not exactly-once execution. If a worker stops
+renewing (process crash, network partition, long database outage), another worker may
+repeat the task after the lease expires. Pausing a running task and resuming it also
+runs the step again. Side-effecting activities and downstream APIs must use idempotency
+keys or equivalent deduplication where correctness requires it.
 
 ## Activity execution result
 
@@ -152,11 +163,32 @@ On terminal completion, optional `endOutput` mapping resolves a final public out
 the accumulated context. The engine stores final output, clears the current step, and
 appends `WorkflowCompleted` in the same transaction.
 
-If a callback URL was supplied, callback delivery begins asynchronously after a
-successful completion commit. The callback reports completed status and output.
-Callback status is persisted, but the callback is not part of the workflow completion
-transaction and has no distributed outbox guarantee. Failed and canceled runs do not
-currently trigger callbacks.
+### Callbacks
+
+If a callback URL was supplied, every terminal transition (completed, failed or
+canceled) writes a row to the `workflow_callbacks` outbox in the same transaction that
+commits the terminal state, and sets the run's `callback_status` to `pending`.
+Delivery never blocks or rolls back the run.
+
+Worker nodes deliver due outbox rows on every poll tick and immediately after a
+callback is queued:
+
+- A delivery is claimed by incrementing `attempts` and moving `next_attempt_at` two
+  minutes ahead, so a worker that dies mid-delivery leaves the row due again later.
+- The request is a `POST` with the JSON result (`workflowId`, `definitionId`,
+  `status`, `output`, `context`, `completedAt`, and `error` for failed runs) and the
+  headers `X-Orchestra-Event` (`workflow.completed`, `workflow.failed` or
+  `workflow.canceled`), `X-Orchestra-Workflow-ID`, `X-Orchestra-Delivery-ID` and
+  `X-Orchestra-Delivery-Attempt`.
+- A 2xx response marks the row and the run `delivered`. Any other result, including
+  a redirect (redirects are not followed), schedules a retry after 5 s, 15 s and 45 s.
+  After the fourth failed attempt, the row and the run are marked `failed`.
+- The URL is checked against `webhook.callbackAllowlist` again before each attempt.
+  A rejected URL fails immediately without a request.
+
+Delivery is at least once. Receivers should deduplicate on `X-Orchestra-Delivery-ID`.
+A run that is retried after failing and then reaches another terminal state queues a
+new callback.
 
 ## Retry and failure
 
@@ -191,7 +223,8 @@ Workflow events are ordered per instance by `sequence` and are the audit trail f
 domain execution. Examples include scheduling, completion, retries, transitions,
 signals, task controls, and terminal outcomes.
 
-Live events are separate process-local notifications used for UI freshness. Consumers
+Live events are separate notifications used for UI freshness, published on the local
+bus and, with PostgreSQL, relayed to other nodes through `LISTEN/NOTIFY`. Consumers
 must fetch durable state after receiving a live event and must tolerate missed or
 duplicate live events.
 

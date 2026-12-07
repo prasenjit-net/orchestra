@@ -697,6 +697,7 @@ func TestHTTPRequestActivitySucceeds(t *testing.T) {
 
 	cfg := config.Default()
 	cfg.Workflow.DatabasePath = filepath.Join(t.TempDir(), "workflows.db")
+	cfg.Workflow.Egress.AllowCIDRs = loopbackCIDRs // the test server listens on loopback
 	service, err := NewService(cfg.Workflow, cfg.AI, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("NewService returned error: %v", err)
@@ -770,6 +771,7 @@ func TestHTTPRequestActivityFailsOnUnexpectedStatus(t *testing.T) {
 
 	cfg := config.Default()
 	cfg.Workflow.DatabasePath = filepath.Join(t.TempDir(), "workflows.db")
+	cfg.Workflow.Egress.AllowCIDRs = loopbackCIDRs // the test server listens on loopback
 	service, err := NewService(cfg.Workflow, cfg.AI, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("NewService returned error: %v", err)
@@ -817,7 +819,6 @@ func TestHTTPRequestActivityFailsOnUnexpectedStatus(t *testing.T) {
 func TestScriptActivityExecutesStarlark(t *testing.T) {
 	cfg := config.Default()
 	cfg.Workflow.DatabasePath = filepath.Join(t.TempDir(), "workflows.db")
-	cfg.Workflow.ScriptEnabled = true
 	service, err := NewService(cfg.Workflow, cfg.AI, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("NewService returned error: %v", err)
@@ -884,7 +885,6 @@ func TestScriptActivityExecutesStarlark(t *testing.T) {
 func TestScriptActivityCannotAccessWorkflowContext(t *testing.T) {
 	cfg := config.Default()
 	cfg.Workflow.DatabasePath = filepath.Join(t.TempDir(), "workflows.db")
-	cfg.Workflow.ScriptEnabled = true
 	service, err := NewService(cfg.Workflow, cfg.AI, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("NewService returned error: %v", err)
@@ -936,7 +936,6 @@ func TestScriptActivityCannotAccessWorkflowContext(t *testing.T) {
 func TestScriptActivityHonorsExecutionStepLimit(t *testing.T) {
 	cfg := config.Default()
 	cfg.Workflow.DatabasePath = filepath.Join(t.TempDir(), "workflows.db")
-	cfg.Workflow.ScriptEnabled = true
 	cfg.Workflow.ScriptMaxExecutionSteps = 100
 	service, err := NewService(cfg.Workflow, cfg.AI, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {

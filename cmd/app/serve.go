@@ -21,9 +21,11 @@ import (
 	"github.com/prasenjit-net/orchestra/internal/config"
 	appdb "github.com/prasenjit-net/orchestra/internal/database"
 	"github.com/prasenjit-net/orchestra/internal/livebus"
+	"github.com/prasenjit-net/orchestra/internal/liverelay"
 	"github.com/prasenjit-net/orchestra/internal/logging"
 	"github.com/prasenjit-net/orchestra/internal/server"
 	"github.com/prasenjit-net/orchestra/internal/version"
+	"github.com/prasenjit-net/orchestra/internal/webhooks"
 	"github.com/prasenjit-net/orchestra/internal/workflow"
 )
 
@@ -78,6 +80,13 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 	if workflowService != nil {
 		defer workflowService.Close()
+		// Re-check callback URLs against the allowlist when delivering, so a
+		// tightened allowlist also applies to callbacks already queued.
+		callbackAllowlist, err := webhooks.NewCallbackAllowlist(cfg.Webhook.CallbackAllowlist)
+		if err != nil {
+			return fmt.Errorf("load callback allowlist: %w", err)
+		}
+		workflowService.SetCallbackURLPolicy(callbackAllowlist.Allows)
 	}
 
 	var authService *auth.Service
@@ -125,11 +134,26 @@ func runServe(cmd *cobra.Command, args []string) error {
 		}
 		defer func() { _ = workflowService.DeregisterNode(context.Background(), nodeID) }()
 		go runHeartbeat(workerCtx, workflowService, nodeID, cfg.Node.Health.HeartbeatInterval)
+
+		// With PostgreSQL several nodes can share one database. Relay live
+		// events between them so browsers on a controller see work done by
+		// other nodes. Every node sends; controllers also listen.
+		if dialect.IsPostgres() {
+			relay := liverelay.New(liverelay.Options{
+				DB:        db,
+				ListenURL: cfg.Workflow.DatabaseURL,
+				Origin:    nodeID,
+				Bus:       live,
+				Logger:    logger,
+			})
+			workflowService.SetLiveEventForwarder(relay.Forward)
+			go relay.Run(workerCtx, isController)
+		}
 	}
 
 	// Start task poller on worker nodes.
 	if isWorker && workflowService != nil {
-		workflowService.Start(workerCtx)
+		workflowService.Start(workerCtx, cfg.Node.MaxConcurrentTasks)
 	}
 
 	restartCh := make(chan struct{}, 1)
@@ -222,6 +246,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 	if healthServer != nil {
 		_ = healthServer.Shutdown(shutdownCtx)
+	}
+	// Let running tasks finish; tasks still running at the deadline are
+	// interrupted and released back to pending for another worker.
+	if err := workflowService.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("workflow tasks did not finish before shutdown deadline", "error", err)
 	}
 
 	if restart {

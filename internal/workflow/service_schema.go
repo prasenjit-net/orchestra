@@ -85,6 +85,23 @@ func (s *Service) initSchema(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS idx_workflow_events_workflow_sequence ON workflow_events(workflow_id, sequence)`,
 		`CREATE INDEX IF NOT EXISTS idx_workflow_signals_workflow_created_at ON workflow_signals(workflow_id, created_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_workflow_instances_updated_at ON workflow_instances(updated_at)`,
+		`CREATE TABLE IF NOT EXISTS workflow_callbacks (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			workflow_id TEXT NOT NULL,
+			callback_url TEXT NOT NULL,
+			event_type TEXT NOT NULL,
+			payload TEXT NOT NULL,
+			status TEXT NOT NULL,
+			attempts INTEGER NOT NULL DEFAULT 0,
+			max_attempts INTEGER NOT NULL,
+			next_attempt_at TEXT NOT NULL,
+			last_error TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			delivered_at TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_workflow_callbacks_status_next_attempt ON workflow_callbacks(status, next_attempt_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_workflow_callbacks_workflow ON workflow_callbacks(workflow_id)`,
 		`CREATE TABLE IF NOT EXISTS scripts (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,

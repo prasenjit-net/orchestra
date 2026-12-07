@@ -105,6 +105,17 @@ time rather than duplicated into the task row.
 Stores workflow ID, signal name, payload JSON, processing status, and timestamps.
 Signals are durable inputs and can be correlated with waiting tasks and history.
 
+### `workflow_callbacks`
+
+Transactional outbox for run callbacks. Each row stores the workflow ID, callback URL,
+event type, the JSON payload fixed at enqueue time, delivery status (`pending`,
+`delivered`, `failed`), attempts and maximum attempts, next attempt time, last error,
+and timestamps. Rows are inserted in the transaction that commits the run's terminal
+state. An index on `(status, next_attempt_at)` supports the delivery scan.
+
+PostgreSQL deployments upgrading from an earlier version must run
+`orchestra schema --create` to add this table; the service refuses to start without it.
+
 ## Resource tables
 
 ### `scripts`
@@ -199,10 +210,32 @@ Transactions protect these critical operations:
 Network calls and activity execution do not occur inside database transactions. This
 keeps lock duration bounded but creates an at-least-once side-effect model.
 
+### Concurrency control
+
+Every transaction that changes a run (step results, signals, cancel, task actions,
+releases) locks rows in a fixed order: first the run's `workflow_instances` row, then
+its `workflow_tasks` rows. On PostgreSQL the run row is locked with `SELECT ... FOR
+UPDATE`, so writers to the same run queue up and each one reads the latest
+`last_event_sequence` and context. This prevents duplicate event sequences, lost signal
+updates and lock-order deadlocks. Task claims use `FOR UPDATE SKIP LOCKED`, so workers
+on different nodes skip a row another worker is claiming. SQLite needs neither: its
+single connection serializes all writers.
+
 ## Time and JSON representation
 
-Application timestamps are normalized to UTC and persisted as text representations
-compatible across SQLite and PostgreSQL. Boolean compatibility fields use integers in
+Application timestamps are normalized to UTC and persisted as text in a fixed-width
+layout, `2006-01-02T15:04:05.000000000Z` (`database.TimestampLayout`), compatible across
+SQLite and PostgreSQL. Queries compare timestamp columns as text (task claims, lease
+expiry, callback scheduling, session and audit expiry), so every value has nine
+fraction digits and text order matches time order. Values written by earlier versions
+in variable-width RFC 3339 still parse; within a single second they may compare out of
+order against new values until rewritten, which only affects rows created before the
+upgrade.
+
+An unparseable task timestamp (`run_at`, `lease_expires_at`) is an error naming the
+task, because those values drive scheduling and are written back by task actions.
+Other unparseable timestamps are shown as the zero time and logged once per distinct
+value. Boolean compatibility fields use integers in
 portable DDL. Structured domain content is stored as JSON text and decoded at service
 boundaries.
 

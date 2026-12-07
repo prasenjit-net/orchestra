@@ -12,6 +12,11 @@ Orchestra exposes three route families:
 
 All API responses are JSON except the WebSocket upgrade. Server middleware limits
 request bodies to 4 MiB and protected API routers add a 30-second request timeout.
+WebSocket upgrades are exempt from that timeout, so the live stream stays open. Routes
+that wait on an AI provider or MCP server (`POST /api/ai/enhance-prompt`,
+`POST /api/ai/script-assist`, `POST /api/mcp-servers/{id}/explore`) get a 3-minute
+budget instead, and their connection write deadline is extended past
+`server.writeTimeout` so the response can still be sent.
 
 ## Public operator routes
 
@@ -128,7 +133,11 @@ or downstream failures are not exposed with credentials.
 ## WebSocket protocol
 
 `GET /api/ws` requires `operation.read` and an authenticated browser session. The
-server subscribes the connection to the process-local live bus and sends JSON events:
+server subscribes the connection to the node's live bus and sends JSON events. With
+PostgreSQL, that bus also carries workflow events relayed from other nodes.
+The connection is not bound by the API request timeout or the server read/write
+timeouts; each write to the client has its own 10-second timeout, and the server sends
+a `heartbeat` event every 30 seconds:
 
 ```json
 {
@@ -158,9 +167,9 @@ Durable workflow events and live bus events have different guarantees:
 | Property | Workflow event table | WebSocket live event |
 |---|---|---|
 | Durable | Yes | No |
-| Ordered | Per workflow sequence | Per process publication order |
+| Ordered | Per workflow sequence | Per sending node's publication order |
 | Replayable | Through history API | No |
-| Cross-process | Shared database | No |
+| Cross-process | Shared database | PostgreSQL `LISTEN/NOTIFY`, best effort |
 | Purpose | Domain history | UI cache freshness |
 
 Clients must never derive authoritative workflow state solely from WebSocket delivery.

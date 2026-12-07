@@ -11,11 +11,23 @@ import (
 	"github.com/prasenjit-net/orchestra/internal/livebus"
 )
 
+// streamWriteTimeout bounds each write to a live-stream client.
+const streamWriteTimeout = 10 * time.Second
+
 func (h *Handler) WorkflowStream(w http.ResponseWriter, r *http.Request) {
 	if h.live == nil {
 		writeError(w, http.StatusServiceUnavailable, "live bus unavailable")
 		return
 	}
+
+	// The http.Server read and write timeouts set deadlines on the connection.
+	// Current net/http clears them when the connection is hijacked, but the
+	// http.Hijacker contract leaves that to the caller, so clear them
+	// explicitly before upgrading. Each write below has its own timeout
+	// instead, so a stalled client cannot block the stream forever.
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Time{})
+	_ = controller.SetWriteDeadline(time.Time{})
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: h.websocketOriginPatterns()})
 	if err != nil {
@@ -32,7 +44,13 @@ func (h *Handler) WorkflowStream(w http.ResponseWriter, r *http.Request) {
 	events, unsubscribe := h.live.Subscribe()
 	defer unsubscribe()
 
-	if err := wsjson.Write(r.Context(), conn, livebus.NewEvent("connection.ready", "connection", "app-live-bus", map[string]any{
+	write := func(event livebus.Event) error {
+		ctx, cancel := context.WithTimeout(r.Context(), streamWriteTimeout)
+		defer cancel()
+		return wsjson.Write(ctx, conn, event)
+	}
+
+	if err := write(livebus.NewEvent("connection.ready", "connection", "app-live-bus", map[string]any{
 		"status": "connected",
 	})); err != nil {
 		return
@@ -51,11 +69,11 @@ func (h *Handler) WorkflowStream(w http.ResponseWriter, r *http.Request) {
 				_ = conn.Close(websocket.StatusGoingAway, "workflow stream closed")
 				return
 			}
-			if err := wsjson.Write(r.Context(), conn, event); err != nil {
+			if err := write(event); err != nil {
 				return
 			}
 		case <-heartbeat.C:
-			if err := wsjson.Write(r.Context(), conn, livebus.NewEvent("heartbeat", "connection", "", nil)); err != nil {
+			if err := write(livebus.NewEvent("heartbeat", "connection", "", nil)); err != nil {
 				return
 			}
 		}

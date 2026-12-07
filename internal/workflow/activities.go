@@ -27,6 +27,9 @@ type ActivityExecutionRequest struct {
 	Task              WorkflowTask
 	Now               time.Time
 	SignalSnapshot    *ActivitySignalSnapshot
+	// HTTPTransport must be used for any outbound HTTP the activity makes.
+	// It enforces workflow.egress. The engine always sets it.
+	HTTPTransport http.RoundTripper
 }
 
 type ActivityResult struct {
@@ -71,9 +74,6 @@ func builtInActivities(cfg config.WorkflowConfig, logger *slog.Logger) []Activit
 		humanWaitActivity{},
 		logActivity{logger: logger},
 		failActivity{},
-	}
-	if cfg.ScriptEnabled {
-		activities = append(activities, newScriptActivity(cfg, nil))
 	}
 	return activities
 }
@@ -274,7 +274,7 @@ func (httpActivity) Execute(ctx context.Context, req ActivityExecutionRequest) (
 		request.Header.Set("Content-Type", contentType)
 	}
 
-	client := &http.Client{Timeout: time.Duration(input.TimeoutSeconds) * time.Second}
+	client := &http.Client{Timeout: time.Duration(input.TimeoutSeconds) * time.Second, Transport: req.HTTPTransport}
 	response, err := client.Do(request)
 	if err != nil {
 		return ActivityResult{}, fmt.Errorf("execute http-request activity: %w", err)
