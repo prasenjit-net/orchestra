@@ -351,9 +351,11 @@ Run `npm test --prefix ui` locally; CI runs the same command.
 
 ### I-05 — Split oversized UI pages
 
-- [ ] **I-05a** `ui/src/pages/WorkflowDesignerPage.tsx` (≈2,650 lines): extract the canvas,
-      property panels, toolbar and persistence hooks.
-- [ ] **I-05b** `ui/src/pages/JsonSchemaEditorPage.tsx` (≈1,270 lines): extract editor sections and validation.
+- [x] **I-05a** `ui/src/pages/WorkflowDesignerPage.tsx` (≈2,650 lines): extract the canvas,
+      property panels, toolbar and persistence hooks. (Now ≈830 lines: modals and canvas elements
+      in `components/designer/`; graph compilation and change classification in `workflowDesignerModel.ts`.)
+- [x] **I-05b** `ui/src/pages/JsonSchemaEditorPage.tsx` (≈1,270 lines): extract editor sections and validation.
+      (Now ≈700 lines: model, conversion, tree operations and validation in `jsonSchemaEditorModel.ts`.)
 
 ### I-06 — Bring CLAUDE.md up to date
 
