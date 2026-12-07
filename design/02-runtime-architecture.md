@@ -158,11 +158,23 @@ All nodes require database access. Worker nodes also require activity credential
 network access to downstream systems. There is no worker gRPC channel, config sync, or
 controller-owned dispatch queue.
 
+### Cross-node live events
+
+With PostgreSQL, workflow live events are relayed between nodes with
+`LISTEN/NOTIFY` (`internal/liverelay`). Every node sends the workflow events it emits
+with `pg_notify` on the `orchestra_live_events` channel, tagged with its node ID.
+Controller nodes keep one dedicated connection that listens on that channel and
+republish other nodes' events on their local bus. Events over PostgreSQL's
+notification size limit are trimmed to their type, entity and identifying fields.
+After the listener reconnects, it publishes `missed_events` for workflows, tasks,
+operations and the queue so browsers refetch. Health events stay node-local.
+
 ### Distributed caveats
 
-- The live bus is process-local. Events emitted by a worker are not forwarded to a
-  WebSocket connected to another controller. Browser queries still observe durable
-  state when they refetch.
+- The live bus is process-local, but with PostgreSQL workflow events are relayed
+  between nodes through `LISTEN/NOTIFY` (see "Cross-node live events" below), so
+  browsers on any controller see work done by other nodes. Relay delivery is best
+  effort; browser queries still observe durable state when they refetch.
 - Node heartbeats are shared through the database and are visible to every controller.
 - Session and authorization state are database-backed and can be shared by controllers.
 - In-process wake signals do not wake other worker processes; their poll interval bounds

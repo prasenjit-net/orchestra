@@ -18,12 +18,15 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/prasenjit-net/orchestra/internal/config"
 	appdb "github.com/prasenjit-net/orchestra/internal/database"
+	"github.com/prasenjit-net/orchestra/internal/livebus"
+	"github.com/prasenjit-net/orchestra/internal/liverelay"
 )
 
 const postgresTestURLEnv = "ORCHESTRA_TEST_POSTGRES_URL"
@@ -324,5 +327,59 @@ func TestPostgresParallelWorkersClaimEachTaskOnce(t *testing.T) {
 	}
 	if len(executions) != len(runIDs) {
 		t.Fatalf("expected %d executions, got %d", len(runIDs), len(executions))
+	}
+}
+
+// R-09: a run started on a controller and executed by a separate worker node
+// must reach the controller's live bus, which is what its browsers subscribe to.
+func TestPostgresWorkerEventsReachControllerBus(t *testing.T) {
+	controller := newPostgresTestService(t, func(cfg *config.WorkflowConfig) { cfg.PollInterval = 10 * time.Millisecond })
+	workerBus := livebus.New()
+	worker, err := NewServiceWithDB(controller.cfg, controller.aiCfg, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		controller.db, appdb.Dialect(controller.dialect), workerBus)
+	if err != nil {
+		t.Fatalf("NewServiceWithDB (worker) returned error: %v", err)
+	}
+	worker.workerID = "worker-node"
+
+	channel := "orchestra_test_" + strings.ReplaceAll(controller.workerID, "-", "_")
+	startRelay := func(service *Service, origin string, listen bool) {
+		relay := liverelay.New(liverelay.Options{
+			DB: controller.db, ListenURL: controller.cfg.DatabaseURL, Channel: channel,
+			Origin: origin, Bus: service.live, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		})
+		service.SetLiveEventForwarder(relay.Forward)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			relay.Run(ctx, listen)
+		}()
+		t.Cleanup(func() {
+			cancel()
+			<-done
+		})
+	}
+	startRelay(controller, "controller-node", true)
+	startRelay(worker, "worker-node", false)
+
+	events, unsubscribe := controller.SubscribeLiveEvents()
+	t.Cleanup(unsubscribe)
+	time.Sleep(300 * time.Millisecond) // let the controller's LISTEN connection come up
+
+	// Only the worker runs tasks; the controller just starts the run.
+	run := startTwoStepRun(t, controller, "noop")
+	startPostgresPool(t, worker, 2)
+
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case event := <-events:
+			if event.Type == "workflow.completed" && event.EntityID == run.ID {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("the controller's live bus never saw run %s complete on the worker node", run.ID)
+		}
 	}
 }

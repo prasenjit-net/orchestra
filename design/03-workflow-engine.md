@@ -223,7 +223,8 @@ Workflow events are ordered per instance by `sequence` and are the audit trail f
 domain execution. Examples include scheduling, completion, retries, transitions,
 signals, task controls, and terminal outcomes.
 
-Live events are separate process-local notifications used for UI freshness. Consumers
+Live events are separate notifications used for UI freshness, published on the local
+bus and, with PostgreSQL, relayed to other nodes through `LISTEN/NOTIFY`. Consumers
 must fetch durable state after receiving a live event and must tolerate missed or
 duplicate live events.
 

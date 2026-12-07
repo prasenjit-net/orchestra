@@ -64,12 +64,13 @@ Before adding infrastructure, prefer:
 
 ## Current distributed-runtime limitations
 
-### Process-local live bus
+### Best-effort live events
 
-WebSocket events do not cross process boundaries. A worker commit may not notify a
-browser connected to a controller process. A production-grade enhancement would use a
-database-backed notification/outbox or message broker while preserving REST as the
-canonical state source.
+With PostgreSQL, live events cross nodes through `LISTEN/NOTIFY`, but they are not
+durable: events sent while a controller's listener is reconnecting are lost (the
+listener then asks browsers to refetch), and a full relay queue drops events. The
+channel name is fixed, so separate installations sharing one database see each other's
+live events. REST remains the source of truth.
 
 ### Worker pool limits
 
@@ -131,7 +132,6 @@ the available primitives.
 Potential future capabilities should be tracked in issues/ADRs with explicit status and
 acceptance criteria, for example:
 
-- cross-process event distribution;
 - per-activity and per-workflow concurrency limits;
 - durable outbox for activity side effects;
 - OIDC/MFA and secret-manager integration;

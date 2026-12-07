@@ -205,7 +205,7 @@ on:
 
 ## Reliability limitations
 
-- No cross-process live event transport.
+- Cross-node live events are best effort (PostgreSQL `LISTEN/NOTIFY`, not durable).
 - No durable outbox for live events.
 - No exactly-once external side effects.
 - No per-activity or per-workflow concurrency limits.

@@ -77,7 +77,7 @@ jobs:
         run: make test
 
       - name: Test PostgreSQL integration
-        run: go test -count=1 -v -run '^TestPostgres' ./internal/workflow/
+        run: go test -count=1 -v -run '^TestPostgres' ./internal/workflow/ ./internal/liverelay/
         env:
           ORCHESTRA_TEST_POSTGRES_URL: postgres://orchestra@localhost:5432/orchestra_test?sslmode=disable
 

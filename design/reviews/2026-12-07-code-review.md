@@ -33,7 +33,7 @@ reference, and update any affected design document in the same change.
 | R-06 | PostgreSQL event-sequence race | Medium | Verified | Fixed (#17) |
 | R-07 | WebSocket dropped every 30 s by API timeout middleware | Medium | Verified | Fixed (#18) |
 | R-08 | Slow AI endpoints exceed server `WriteTimeout` | Medium | Verified | Fixed (#19) |
-| R-09 | Live events do not cross nodes; UI shows stale data | Medium | Code reading | Open |
+| R-09 | Live events do not cross nodes; UI shows stale data | Medium | Verified | Open |
 | R-10 | `http-request` activity allows requests to internal networks | Medium | Code reading | Open |
 | R-11 | `workflow.scriptEnabled` has no effect | Low | Code reading | Open |
 | R-12 | Timestamps stored as non-sortable text | Low | Code reading | Open |
@@ -235,8 +235,10 @@ WebSocket clients. The UI assumes push updates while connected and stops refetch
 runs processed by other nodes look frozen for up to 5 minutes.
 
 **Fix.**
-- [ ] Fan events out across nodes (Postgres `LISTEN/NOTIFY`, or have the controller tail `workflow_events`).
-- [ ] Until then, use a shorter `staleTime` or a periodic refetch when the cluster has more than one node.
+- [x] Fan events out across nodes (Postgres `LISTEN/NOTIFY`, or have the controller tail `workflow_events`).
+      (Chose `LISTEN/NOTIFY`: multi-node deployments already require PostgreSQL.)
+- [x] Until then, use a shorter `staleTime` or a periodic refetch when the cluster has more than one node.
+      (Not needed: the relay makes push work across nodes, and it sends `missed_events` after reconnecting.)
 
 ---
 

@@ -21,6 +21,7 @@ import (
 	"github.com/prasenjit-net/orchestra/internal/config"
 	appdb "github.com/prasenjit-net/orchestra/internal/database"
 	"github.com/prasenjit-net/orchestra/internal/livebus"
+	"github.com/prasenjit-net/orchestra/internal/liverelay"
 	"github.com/prasenjit-net/orchestra/internal/logging"
 	"github.com/prasenjit-net/orchestra/internal/server"
 	"github.com/prasenjit-net/orchestra/internal/version"
@@ -133,6 +134,21 @@ func runServe(cmd *cobra.Command, args []string) error {
 		}
 		defer func() { _ = workflowService.DeregisterNode(context.Background(), nodeID) }()
 		go runHeartbeat(workerCtx, workflowService, nodeID, cfg.Node.Health.HeartbeatInterval)
+
+		// With PostgreSQL several nodes can share one database. Relay live
+		// events between them so browsers on a controller see work done by
+		// other nodes. Every node sends; controllers also listen.
+		if dialect.IsPostgres() {
+			relay := liverelay.New(liverelay.Options{
+				DB:        db,
+				ListenURL: cfg.Workflow.DatabaseURL,
+				Origin:    nodeID,
+				Bus:       live,
+				Logger:    logger,
+			})
+			workflowService.SetLiveEventForwarder(relay.Forward)
+			go relay.Run(workerCtx, isController)
+		}
 	}
 
 	// Start task poller on worker nodes.

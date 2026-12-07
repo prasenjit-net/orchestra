@@ -66,6 +66,7 @@ HTTP request
 | `internal/webhooks` | `CallbackAllowlist` — regex-based URL allowlist used to validate callback URLs on external workflow starts. |
 | `internal/workflow` | Core engine: SQLite-backed state machine, task poller, activity execution, signals, AI prompt enhancement. |
 | `internal/livebus` | In-process pub/sub (`Bus`). Backend publishes events; `/api/ws` streams them to browsers via WebSocket. |
+| `internal/liverelay` | PostgreSQL `LISTEN/NOTIFY` relay that carries workflow live events between nodes sharing one database. |
 | `internal/logging` | `slog`-based structured logger. |
 | `internal/version` | Version info injected at link time via `-ldflags`. |
 

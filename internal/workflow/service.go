@@ -54,6 +54,9 @@ type Service struct {
 	callbackClient      *http.Client
 	callbackPolicy      func(callbackURL string) bool
 	callbackRetryDelays []time.Duration
+
+	// forwardLive, when set, also sends each live event to other nodes.
+	forwardLive func(livebus.Event)
 }
 
 // rebind rewrites ? placeholders to $N for PostgreSQL; identity for SQLite.
@@ -178,11 +181,25 @@ func (s *Service) SubscribeLiveEvents() (<-chan livebus.Event, func()) {
 	return s.live.Subscribe()
 }
 
+// SetLiveEventForwarder installs a function that receives every live event
+// this service emits, in addition to the local bus. Multi-node PostgreSQL
+// deployments use it to relay events to other nodes. Call it before Start.
+func (s *Service) SetLiveEventForwarder(forward func(livebus.Event)) {
+	if s == nil {
+		return
+	}
+	s.forwardLive = forward
+}
+
 func (s *Service) emitLiveEvent(eventType, entity, entityID string, payload any) {
 	if s == nil || s.live == nil {
 		return
 	}
-	s.live.Publish(livebus.NewEvent(eventType, entity, entityID, payload))
+	event := livebus.NewEvent(eventType, entity, entityID, payload)
+	s.live.Publish(event)
+	if s.forwardLive != nil {
+		s.forwardLive(event)
+	}
 }
 
 func (s *Service) emitOperationEvent(workflowID, eventType string, payload any) {

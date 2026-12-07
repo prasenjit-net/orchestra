@@ -118,9 +118,11 @@ The supplied Compose topology contains:
 - controller and worker health checks;
 - fixed node IDs and a shared internal network.
 
-This topology demonstrates role separation but does not solve cross-process live event
-propagation. Browser state can lag until REST refetch when a worker on another process
-commits a change.
+Workflow live events from the worker processes reach the controller through
+PostgreSQL `LISTEN/NOTIFY`, so browsers update without waiting for a refetch.
+Deployments that share one PostgreSQL database between separate Orchestra
+installations (for example in different schemas) also share the
+`orchestra_live_events` channel and see each other's live events.
 
 ## Reverse proxy
 
