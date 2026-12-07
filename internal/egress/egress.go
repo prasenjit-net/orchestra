@@ -30,28 +30,44 @@ type namedPrefix struct {
 	reason string
 }
 
+// Reasons reported when an address is blocked.
+const (
+	reasonUnspecified   = "unspecified"
+	reasonLoopback      = "loopback"
+	reasonLinkLocal     = "link-local"
+	reasonMetadata      = "cloud metadata"
+	reasonMulticast     = "multicast"
+	reasonReserved      = "reserved"
+	reasonPrivate       = "private network"
+	reasonSharedAddress = "shared address space"
+)
+
+// The address literals below are ranges this package refuses to connect to,
+// not connection targets, hence the NOSONAR markers on Sonar's hard-coded IP
+// rule.
+
 // alwaysBlocked ranges are refused unless explicitly allowed.
 var alwaysBlocked = []namedPrefix{
-	{netip.MustParsePrefix("0.0.0.0/8"), "unspecified"},
-	{netip.MustParsePrefix("127.0.0.0/8"), "loopback"},
-	{netip.MustParsePrefix("169.254.0.0/16"), "link-local / cloud metadata"},
-	{netip.MustParsePrefix("100.100.100.200/32"), "cloud metadata"},
-	{netip.MustParsePrefix("224.0.0.0/4"), "multicast"},
-	{netip.MustParsePrefix("240.0.0.0/4"), "reserved"},
-	{netip.MustParsePrefix("::/128"), "unspecified"},
-	{netip.MustParsePrefix("::1/128"), "loopback"},
-	{netip.MustParsePrefix("fe80::/10"), "link-local"},
-	{netip.MustParsePrefix("fd00:ec2::254/128"), "cloud metadata"},
-	{netip.MustParsePrefix("ff00::/8"), "multicast"},
+	{netip.MustParsePrefix("0.0.0.0/8"), reasonUnspecified},                             // NOSONAR -- blocked range
+	{netip.MustParsePrefix("127.0.0.0/8"), reasonLoopback},                              // NOSONAR -- blocked range
+	{netip.MustParsePrefix("169.254.0.0/16"), reasonLinkLocal + " / " + reasonMetadata}, // NOSONAR -- blocked range
+	{netip.MustParsePrefix("100.100.100.200/32"), reasonMetadata},                       // NOSONAR -- blocked range
+	{netip.MustParsePrefix("224.0.0.0/4"), reasonMulticast},                             // NOSONAR -- blocked range
+	{netip.MustParsePrefix("240.0.0.0/4"), reasonReserved},                              // NOSONAR -- blocked range
+	{netip.MustParsePrefix("::/128"), reasonUnspecified},                                // NOSONAR -- blocked range
+	{netip.MustParsePrefix("::1/128"), reasonLoopback},                                  // NOSONAR -- blocked range
+	{netip.MustParsePrefix("fe80::/10"), reasonLinkLocal},                               // NOSONAR -- blocked range
+	{netip.MustParsePrefix("fd00:ec2::254/128"), reasonMetadata},                        // NOSONAR -- blocked range
+	{netip.MustParsePrefix("ff00::/8"), reasonMulticast},                                // NOSONAR -- blocked range
 }
 
 // privateRanges are refused when BlockPrivateNetworks is set.
 var privateRanges = []namedPrefix{
-	{netip.MustParsePrefix("10.0.0.0/8"), "private network"},
-	{netip.MustParsePrefix("172.16.0.0/12"), "private network"},
-	{netip.MustParsePrefix("192.168.0.0/16"), "private network"},
-	{netip.MustParsePrefix("100.64.0.0/10"), "shared address space"},
-	{netip.MustParsePrefix("fc00::/7"), "private network"},
+	{netip.MustParsePrefix("10.0.0.0/8"), reasonPrivate},          // NOSONAR -- blocked range
+	{netip.MustParsePrefix("172.16.0.0/12"), reasonPrivate},       // NOSONAR -- blocked range
+	{netip.MustParsePrefix("192.168.0.0/16"), reasonPrivate},      // NOSONAR -- blocked range
+	{netip.MustParsePrefix("100.64.0.0/10"), reasonSharedAddress}, // NOSONAR -- blocked range
+	{netip.MustParsePrefix("fc00::/7"), reasonPrivate},            // NOSONAR -- blocked range
 }
 
 // Policy decides whether an address may be connected to.
