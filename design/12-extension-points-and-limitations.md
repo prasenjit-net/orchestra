@@ -103,13 +103,6 @@ Completion callbacks are asynchronous best effort after commit. Durable delivery
 an outbox table, retry policy, idempotency key, status history, and operator controls.
 Callbacks currently cover successful completion only, not failure or cancellation.
 
-### Timed signal waits do not self-resume
-
-Signal waits persist their timeout in `run_at`, and the scheduler selects expired
-waiting rows. The conditional claim update currently accepts only `pending` status, so
-an expired `waiting` task is not promoted to `running`. A fix needs an atomic transition
-for due waiting tasks plus timeout-focused workflow tests.
-
 ## Current security/product limitations
 
 - Local username/password identity only; no MFA or federated SSO.
