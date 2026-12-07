@@ -334,9 +334,13 @@ max backoff with jitter; keep the existing field as the base delay.
 
 ### I-03 — Strengthen CI
 
-- [ ] **I-03a** Run `go test -race ./...` in CI.
+- [x] **I-03a** Run `go test -race ./...` in CI.
 - [x] **I-03b** Add a PostgreSQL job (service container) running the workflow tests against Postgres.
-- [ ] **I-03c** Add engine concurrency tests (parallel signal and completion, cancel during execution, lease expiry).
+- [x] **I-03c** Add engine concurrency tests (parallel signal and completion, cancel during execution, lease expiry).
+      (Added with the fixes: `TestPostgresConcurrentSignalsAndCompletionsDoNotRace`,
+      `TestPostgresCancelRacingCompletionLeavesNoRunnableTask`, `TestPostgresParallelWorkersClaimEachTaskOnce`,
+      `TestCancelDuringExecutionIsNotOverwritten`, `TestStaleClaimResultIsDiscardedAfterReclaim`,
+      `TestLongActivityKeepsLeaseAndRunsOnce`, `TestLeaseLossCancelsRunningActivity` and the worker-pool tests.)
 
 ### I-04 — Frontend tests
 
