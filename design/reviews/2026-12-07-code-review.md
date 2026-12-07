@@ -35,7 +35,7 @@ reference, and update any affected design document in the same change.
 | R-08 | Slow AI endpoints exceed server `WriteTimeout` | Medium | Verified | Fixed (#19) |
 | R-09 | Live events do not cross nodes; UI shows stale data | Medium | Verified | Fixed (#20) |
 | R-10 | `http-request` activity allows requests to internal networks | Medium | Code reading | Fixed (#21) |
-| R-11 | `workflow.scriptEnabled` has no effect | Low | Code reading | Open |
+| R-11 | `workflow.scriptEnabled` has no effect | Low | Code reading | Fixed (#22) |
 | R-12 | Timestamps stored as non-sortable text | Low | Code reading | Open |
 | R-13 | `mustParseTime` hides parse errors | Low | Code reading | Open |
 | I-01 … I-07 | Improvements | — | — | Open |
@@ -264,7 +264,7 @@ definitions can make the server call loopback, private ranges or cloud metadata
 
 ### R-11 — `workflow.scriptEnabled` has no effect
 
-- [ ] **R-11** · Low · Code reading
+- [x] **R-11** · Low · Code reading · Fixed in #22
 
 **Where:** `internal/workflow/service.go` always registers `script`; `activities.go`
 gates a duplicate registration on `ScriptEnabled`.
