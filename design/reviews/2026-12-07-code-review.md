@@ -110,10 +110,11 @@ worker requeues the task after 30 s and runs it again. Without R-02's ownership 
 both executions then complete, and the next step is scheduled twice.
 
 **Fix.**
-- [ ] Renew the lease periodically (for example every `leaseDuration/3`) while the activity runs.
-- [ ] Cancel the activity context if a renewal finds the lease was lost.
-- [ ] Keep the activity HTTP timeouts below the lease duration, or document the relationship.
-- [ ] Test: with a short lease and a slow activity, assert that the task runs exactly once.
+- [x] Renew the lease periodically (for example every `leaseDuration/3`) while the activity runs.
+- [x] Cancel the activity context if a renewal finds the lease was lost.
+- [x] Keep the activity HTTP timeouts below the lease duration, or document the relationship.
+      (Not needed once renewal exists: the lease no longer bounds activity duration.)
+- [x] Test: with a short lease and a slow activity, assert that the task runs exactly once.
 
 **Depends on:** R-02.
 

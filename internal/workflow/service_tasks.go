@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -172,7 +173,8 @@ func (s *Service) executeClaimedTask(ctx context.Context, task WorkflowTask) err
 	step.Input = resolvedInput
 	signalSnapshot := signalSnapshotForStep(step, instance.Context)
 
-	output, execErr := activity.Execute(ctx, ActivityExecutionRequest{
+	execCtx, stopLeaseRenewal := s.keepTaskLease(ctx, task)
+	output, execErr := activity.Execute(execCtx, ActivityExecutionRequest{
 		WorkflowID:        task.WorkflowID,
 		DefinitionID:      details.ID,
 		DefinitionVersion: details.ActiveVersion,
@@ -181,6 +183,9 @@ func (s *Service) executeClaimedTask(ctx context.Context, task WorkflowTask) err
 		Now:               time.Now().UTC(),
 		SignalSnapshot:    signalSnapshot,
 	})
+	if leaseLost := stopLeaseRenewal(); leaseLost {
+		return errTaskOwnershipLost
+	}
 
 	if execErr != nil {
 		return s.handleTaskFailure(ctx, task, step, execErr)
@@ -209,6 +214,76 @@ func (s *Service) beginOwnedTaskTx(ctx context.Context, task WorkflowTask, purpo
 		return nil, err
 	}
 	return tx, nil
+}
+
+// keepTaskLease extends the task's lease every LeaseDuration/3 while its
+// activity runs, so long activities are not requeued and executed a second
+// time. If a renewal finds that the claim is gone, it cancels the returned
+// context to stop the activity. The returned stop function ends renewal, waits
+// for the renewal goroutine to exit, and reports whether the lease was lost.
+func (s *Service) keepTaskLease(ctx context.Context, task WorkflowTask) (context.Context, func() bool) {
+	execCtx, cancel := context.WithCancel(ctx)
+	interval := s.cfg.LeaseDuration / 3
+	if interval <= 0 {
+		return execCtx, func() bool {
+			cancel()
+			return false
+		}
+	}
+
+	var lost atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-execCtx.Done():
+				return
+			case <-ticker.C:
+				owned, err := s.renewTaskLease(execCtx, task)
+				if err != nil {
+					if execCtx.Err() == nil {
+						s.logger.Warn("renew task lease", "taskId", task.ID, "workflowId", task.WorkflowID, "error", err)
+					}
+					continue
+				}
+				if !owned {
+					s.logger.Warn("task lease lost during execution; canceling activity",
+						"taskId", task.ID, "workflowId", task.WorkflowID, "stepName", task.StepName)
+					lost.Store(true)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
+	return execCtx, func() bool {
+		cancel()
+		<-done
+		return lost.Load()
+	}
+}
+
+// renewTaskLease pushes lease_expires_at forward if this worker's claim on the
+// task is still current. It reports false when the claim is gone.
+func (s *Service) renewTaskLease(ctx context.Context, task WorkflowTask) (bool, error) {
+	now := time.Now().UTC()
+	result, err := s.execDBQuery(ctx, `
+		UPDATE workflow_tasks
+		SET lease_expires_at = ?, updated_at = ?
+		WHERE id = ? AND status = ? AND lease_owner = ? AND attempts = ?
+	`, formatTime(now.Add(s.cfg.LeaseDuration)), formatTime(now), task.ID, StatusRunning, task.LeaseOwner, task.Attempts)
+	if err != nil {
+		return false, fmt.Errorf("renew workflow task lease: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("count renewed workflow task leases: %w", err)
+	}
+	return affected > 0, nil
 }
 
 // fenceTaskTx confirms, inside the caller's transaction, that this worker still

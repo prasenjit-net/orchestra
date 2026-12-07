@@ -85,12 +85,6 @@ prevents two workers from owning one pending row, but contenders can select the 
 and reduce throughput. Any optimization must retain SQLite behavior and conditional
 ownership safety.
 
-### No lease renewal
-
-Long-running activities can outlive the lease and be duplicated. A renewal design needs
-task-scoped heartbeat ownership and must stop renewing immediately on cancellation or
-loss of ownership.
-
 ### Shared secrets on workers
 
 Workers connect directly to the database and integrations. There is no DB-free worker,
@@ -151,7 +145,7 @@ Potential future capabilities should be tracked in issues/ADRs with explicit sta
 acceptance criteria, for example:
 
 - cross-process event distribution;
-- concurrent worker pool and lease renewal;
+- concurrent worker pool;
 - durable external-effect outbox;
 - OIDC/MFA and secret-manager integration;
 - tenant/workflow-scoped user authorization;

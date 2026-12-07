@@ -17,8 +17,16 @@ import (
 
 func newRegressionTestService(t *testing.T) *Service {
 	t.Helper()
+	return newRegressionTestServiceWith(t, nil)
+}
+
+func newRegressionTestServiceWith(t *testing.T, configure func(*config.WorkflowConfig)) *Service {
+	t.Helper()
 	cfg := config.Default()
 	cfg.Workflow.DatabasePath = filepath.Join(t.TempDir(), "workflows.db")
+	if configure != nil {
+		configure(&cfg.Workflow)
+	}
 	service, err := NewService(cfg.Workflow, cfg.AI, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("NewService returned error: %v", err)
@@ -269,5 +277,79 @@ func TestTimedOutSignalWaitFailsWithoutStallingQueue(t *testing.T) {
 	}
 	if unrelated.Status != StatusCompleted {
 		t.Fatalf("expected unrelated run to be %q, got %q", StatusCompleted, unrelated.Status)
+	}
+}
+
+// R-03: an activity that runs longer than the lease keeps its lease, so an
+// expired-lease sweep does not requeue it and it executes exactly once.
+func TestLongActivityKeepsLeaseAndRunsOnce(t *testing.T) {
+	ctx := context.Background()
+	service := newRegressionTestServiceWith(t, func(cfg *config.WorkflowConfig) {
+		cfg.LeaseDuration = 150 * time.Millisecond
+	})
+	executions := 0
+	service.activities["slow-step"] = interferingActivity{
+		name: "slow-step",
+		interfere: func(ctx context.Context, req ActivityExecutionRequest) error {
+			executions++
+			// Run for four lease durations while another node sweeps for expired leases.
+			deadline := time.Now().Add(600 * time.Millisecond)
+			for time.Now().Before(deadline) {
+				if err := service.requeueExpiredTasks(ctx); err != nil {
+					return err
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			return nil
+		},
+	}
+	run := startTwoStepRun(t, service, "slow-step")
+	runUntilIdle(t, service, 5)
+
+	instance, err := service.GetWorkflow(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetWorkflow returned error: %v", err)
+	}
+	if instance.Status != StatusCompleted {
+		t.Fatalf("expected run to complete, got %q", instance.Status)
+	}
+	if executions != 1 {
+		t.Fatalf("expected the slow step to execute once, got %d", executions)
+	}
+}
+
+// R-03: when a renewal finds the claim gone, the running activity's context is
+// canceled and its result is discarded.
+func TestLeaseLossCancelsRunningActivity(t *testing.T) {
+	service := newRegressionTestServiceWith(t, func(cfg *config.WorkflowConfig) {
+		cfg.LeaseDuration = 150 * time.Millisecond
+	})
+	canceled := false
+	service.activities["stolen-step"] = interferingActivity{
+		name: "stolen-step",
+		interfere: func(ctx context.Context, req ActivityExecutionRequest) error {
+			// Another worker takes over the task.
+			if _, err := service.execDBQuery(context.Background(),
+				`UPDATE workflow_tasks SET lease_owner = 'other-node' WHERE id = ?`, req.Task.ID); err != nil {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				canceled = true
+				return ctx.Err()
+			case <-time.After(2 * time.Second):
+				return errors.New("activity context was not canceled after the lease was lost")
+			}
+		},
+	}
+	run := startTwoStepRun(t, service, "stolen-step")
+	runUntilIdle(t, service, 5)
+
+	if !canceled {
+		t.Fatal("expected the activity context to be canceled")
+	}
+	tasks := tasksForRun(t, service, run.ID)
+	if len(tasks) != 1 || tasks[0].Status != StatusRunning || tasks[0].LeaseOwner != "other-node" || tasks[0].LastError != "" {
+		t.Fatalf("expected the new owner's claim to be untouched, got %+v", tasks)
 	}
 }

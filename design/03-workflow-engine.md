@@ -93,8 +93,9 @@ running with `pendingSignals` and `nextRunAt` describing progress.
 
 ## Claim and lease protocol
 
-A worker transaction selects the earliest runnable pending task, then conditionally
-updates it from `pending` to `running`. The update increments attempts and writes:
+A worker transaction selects the earliest runnable task (a `pending` task that is due, or
+a `waiting` task whose signal timeout has passed), then conditionally updates it to
+`running`. The update increments attempts and writes:
 
 - `lease_owner` as the registered node ID;
 - `lease_expires_at` as now plus `workflow.leaseDuration`;
@@ -103,10 +104,20 @@ updates it from `pending` to `running`. The update increments attempts and write
 If another worker changed the row first, zero rows are updated and the claim is lost
 cleanly. Before each worker pass, expired running leases are returned to pending.
 
-The lease provides crash recovery, not exactly-once execution. A slow activity can
-continue after its lease expires because leases are not renewed during execution. A
-second worker may then repeat the task. Side-effecting activities and downstream APIs
-must use idempotency keys or equivalent deduplication where correctness requires it.
+While the activity runs, the worker renews the lease every `workflow.leaseDuration / 3`.
+Renewal is conditional on the claim still being current. If it finds the claim gone, it
+cancels the activity's context and the result is discarded.
+
+A claim is identified by `status = 'running'`, `lease_owner` and `attempts` (which every
+claim increments). Every transaction that records a result starts with a guarded update
+on those columns. If an operator canceled, paused or requeued the task, or another claim
+took over, the transaction rolls back and the late result is discarded.
+
+The lease provides crash recovery, not exactly-once execution. If a worker stops
+renewing (process crash, network partition, long database outage), another worker may
+repeat the task after the lease expires. Pausing a running task and resuming it also
+runs the step again. Side-effecting activities and downstream APIs must use idempotency
+keys or equivalent deduplication where correctness requires it.
 
 ## Activity execution result
 
