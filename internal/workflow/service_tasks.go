@@ -292,11 +292,42 @@ func (s *Service) beginOwnedTaskTx(ctx context.Context, task WorkflowTask, purpo
 	if err != nil {
 		return nil, fmt.Errorf("begin %s transaction: %w", purpose, err)
 	}
+	// Lock the run before the task, matching the order used by signal, cancel
+	// and task actions, so concurrent writers queue instead of deadlocking.
+	if err := s.lockWorkflowTx(ctx, tx, task.WorkflowID); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
 	if err := s.fenceTaskTx(ctx, tx, task, time.Now().UTC()); err != nil {
 		_ = tx.Rollback()
 		return nil, err
 	}
 	return tx, nil
+}
+
+// rowLockClause returns the clause that locks selected rows until the end of
+// the transaction on PostgreSQL. SQLite serializes writers on its single
+// connection and does not support row locks.
+func (s *Service) rowLockClause() string {
+	if s.dialect.IsPostgres() {
+		return " FOR UPDATE"
+	}
+	return ""
+}
+
+// lockWorkflowTx takes the run's row lock (PostgreSQL only) without reading it.
+func (s *Service) lockWorkflowTx(ctx context.Context, tx *sql.Tx, workflowID string) error {
+	if !s.dialect.IsPostgres() {
+		return nil
+	}
+	var id string
+	if err := s.queryRowTx(ctx, tx, `SELECT id FROM workflow_instances WHERE id = ? FOR UPDATE`, workflowID).Scan(&id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("lock workflow instance: %w", err)
+	}
+	return nil
 }
 
 // keepTaskLease extends the task's lease every LeaseDuration/3 while its
@@ -408,6 +439,13 @@ func (s *Service) applyTaskAction(ctx context.Context, taskID int64, action stri
 	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
 	if err != nil {
 		return WorkflowTask{}, err
+	}
+	if s.dialect.IsPostgres() {
+		// Re-read the task now that the run is locked: a result writer may
+		// have changed it between the first read and taking the lock.
+		if task, err = s.getTaskTx(ctx, tx, taskID); err != nil {
+			return WorkflowTask{}, err
+		}
 	}
 
 	now := time.Now().UTC()
@@ -1082,8 +1120,7 @@ func (s *Service) claimNextTask(ctx context.Context) (WorkflowTask, bool, error)
 		FROM workflow_tasks
 		WHERE (status = ? AND run_at <= ?) OR (status = ? AND run_at <= ?)
 		ORDER BY run_at ASC, id ASC
-		LIMIT 1
-	`, StatusPending, formatTime(now), StatusWaiting, formatTime(now))
+		LIMIT 1`+s.claimLockClause(), StatusPending, formatTime(now), StatusWaiting, formatTime(now))
 	if err != nil {
 		return WorkflowTask{}, false, fmt.Errorf("select runnable workflow task: %w", err)
 	}
@@ -1135,6 +1172,15 @@ func (s *Service) claimNextTask(ctx context.Context) (WorkflowTask, bool, error)
 	task.LeaseExpiresAt = &leaseExpiresAt
 	task.UpdatedAt = now
 	return task, true, nil
+}
+
+// claimLockClause makes concurrent claimers on PostgreSQL skip a row another
+// worker is claiming instead of selecting it and losing the conditional update.
+func (s *Service) claimLockClause() string {
+	if s.dialect.IsPostgres() {
+		return " FOR UPDATE SKIP LOCKED"
+	}
+	return ""
 }
 
 func (s *Service) GetTask(ctx context.Context, taskID int64) (WorkflowTask, error) {

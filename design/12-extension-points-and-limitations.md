@@ -76,13 +76,6 @@ canonical state source.
 Each worker process runs up to `node.maxConcurrentTasks` tasks at once. There are no
 per-activity or per-workflow limits, so one workflow can occupy every slot.
 
-### Claim contention
-
-PostgreSQL claims do not currently use `FOR UPDATE SKIP LOCKED`. Conditional update
-prevents two workers from owning one pending row, but contenders can select the same row
-and reduce throughput. Any optimization must retain SQLite behavior and conditional
-ownership safety.
-
 ### Shared secrets on workers
 
 Workers connect directly to the database and integrations. There is no DB-free worker,

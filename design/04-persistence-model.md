@@ -210,6 +210,17 @@ Transactions protect these critical operations:
 Network calls and activity execution do not occur inside database transactions. This
 keeps lock duration bounded but creates an at-least-once side-effect model.
 
+### Concurrency control
+
+Every transaction that changes a run (step results, signals, cancel, task actions,
+releases) locks rows in a fixed order: first the run's `workflow_instances` row, then
+its `workflow_tasks` rows. On PostgreSQL the run row is locked with `SELECT ... FOR
+UPDATE`, so writers to the same run queue up and each one reads the latest
+`last_event_sequence` and context. This prevents duplicate event sequences, lost signal
+updates and lock-order deadlocks. Task claims use `FOR UPDATE SKIP LOCKED`, so workers
+on different nodes skip a row another worker is claiming. SQLite needs neither: its
+single connection serializes all writers.
+
 ## Time and JSON representation
 
 Application timestamps are normalized to UTC and persisted as text representations

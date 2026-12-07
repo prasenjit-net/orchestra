@@ -81,9 +81,10 @@ Duplicate wake signals are intentionally coalesced.
 Each worker process runs up to `node.maxConcurrentTasks` activities at once. While an
 activity runs, its lease is renewed (see `03-workflow-engine.md`). Claims are made
 serially by the dispatcher, so goroutines in one process never contend for the same row.
-Multiple worker processes can execute concurrently, but the claim algorithm does not use
-PostgreSQL `FOR UPDATE SKIP LOCKED`; it relies on a conditional update to let only one
-contender claim a selected task.
+Multiple worker processes can execute concurrently. On PostgreSQL, claims select with
+`FOR UPDATE SKIP LOCKED`, so workers skip a row another worker is claiming; a
+conditional update still guarantees a single owner. See `04-persistence-model.md` for
+the run-then-task lock order used by result writers.
 
 With SQLite, the single database connection serializes claims, renewals and result
 writes, but activities themselves run in parallel. There are no per-activity limits.

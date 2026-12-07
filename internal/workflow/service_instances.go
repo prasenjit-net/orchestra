@@ -644,14 +644,19 @@ func (s *Service) wakeTasksWaitingForSignalTx(ctx context.Context, tx *sql.Tx, w
 	return idsToWake, nil
 }
 
+// getWorkflowTx reads a run inside tx and, on PostgreSQL, locks its row until
+// the transaction ends. Every transaction that changes a run (appends events,
+// updates the snapshot, or changes its tasks) goes through here first, so
+// writers of the same run are serialized and always see its latest
+// last_event_sequence and context. Lock order is always run row, then task
+// rows. SQLite needs no row lock: its single connection serializes writers.
 func (s *Service) getWorkflowTx(ctx context.Context, tx *sql.Tx, workflowID string) (WorkflowInstance, error) {
 	row := s.queryRowTx(ctx, tx, `
 		SELECT id, definition_id, definition_version, status, current_step_index, current_step_name,
 		       current_activity, snapshot_json, last_event_sequence, last_error, created_at, updated_at,
 		       callback_url, trigger_source, callback_status, trigger_principal_type, trigger_principal_id
 		FROM workflow_instances
-		WHERE id = ?
-	`, workflowID)
+		WHERE id = ?`+s.rowLockClause(), workflowID)
 
 	instance, err := scanWorkflowInstance(row)
 	if err != nil {

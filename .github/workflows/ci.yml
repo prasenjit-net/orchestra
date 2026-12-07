@@ -14,6 +14,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
+    # PostgreSQL for the workflow engine's Postgres integration tests
+    # (internal/workflow/postgres_test.go). They skip when the URL is unset.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: orchestra
+          POSTGRES_PASSWORD: orchestra
+          POSTGRES_DB: orchestra_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U orchestra -d orchestra_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -57,6 +74,8 @@ jobs:
 
       - name: Test backend
         run: make test
+        env:
+          ORCHESTRA_TEST_POSTGRES_URL: postgres://orchestra:orchestra@localhost:5432/orchestra_test?sslmode=disable
 
       # UI is already built; only compile the Go binary here.
       - name: Build Go binary
