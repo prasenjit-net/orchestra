@@ -205,6 +205,6 @@ on:
 - No cross-process live event transport.
 - No durable outbox for callbacks or live events.
 - No exactly-once external side effects.
-- No process-local worker pool despite configured concurrency metadata.
+- No per-activity or per-workflow concurrency limits.
 - No first-class metrics, distributed tracing, or alert manager integration.
 - No workflow retention/archival job; database growth is operator-managed.
