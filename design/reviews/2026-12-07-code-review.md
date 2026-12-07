@@ -36,7 +36,7 @@ reference, and update any affected design document in the same change.
 | R-09 | Live events do not cross nodes; UI shows stale data | Medium | Verified | Fixed (#20) |
 | R-10 | `http-request` activity allows requests to internal networks | Medium | Code reading | Fixed (#21) |
 | R-11 | `workflow.scriptEnabled` has no effect | Low | Code reading | Fixed (#22) |
-| R-12 | Timestamps stored as non-sortable text | Low | Code reading | Open |
+| R-12 | Timestamps stored as non-sortable text | Low | Code reading | Fixed (#23) |
 | R-13 | `mustParseTime` hides parse errors | Low | Code reading | Open |
 | I-01 … I-07 | Improvements | — | — | Open |
 
@@ -280,7 +280,7 @@ gates a duplicate registration on `ScriptEnabled`.
 
 ### R-12 — Timestamps stored as non-sortable text
 
-- [ ] **R-12** · Low · Code reading
+- [x] **R-12** · Low · Code reading · Fixed in #23
 
 **Where:** `internal/workflow/service_util.go` (`formatTime` uses `time.RFC3339Nano`);
 `run_at` and `lease_expires_at` are `TEXT` and compared with `<=` in SQL.
