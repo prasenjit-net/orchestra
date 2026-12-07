@@ -122,17 +122,17 @@ the only synchronization mechanism.
 8. Compile the Go binary.
 
 Concurrent runs for the same ref are canceled. The build job runs a PostgreSQL 16
-service container and sets `ORCHESTRA_TEST_POSTGRES_URL`, so the PostgreSQL integration
-tests run in CI. CI currently has no browser test, race detector, vulnerability scan,
+service container (trust authentication, reachable only from the job) and a separate
+"Test PostgreSQL integration" step that runs the PostgreSQL tests verbosely. CI currently has no browser test, race detector, vulnerability scan,
 or container smoke test.
 
 To run the PostgreSQL tests locally:
 
 ```bash
 docker run -d --name orchestra-pg-test -p 127.0.0.1:55432:5432 \
-  -e POSTGRES_USER=orchestra -e POSTGRES_PASSWORD=orchestra -e POSTGRES_DB=orchestra_test \
+  -e POSTGRES_USER=orchestra -e POSTGRES_DB=orchestra_test -e POSTGRES_HOST_AUTH_METHOD=trust \
   postgres:16-alpine
-ORCHESTRA_TEST_POSTGRES_URL='postgres://orchestra:orchestra@127.0.0.1:55432/orchestra_test?sslmode=disable' \
+ORCHESTRA_TEST_POSTGRES_URL='postgres://orchestra@127.0.0.1:55432/orchestra_test?sslmode=disable' \
   go test ./internal/workflow/ -run TestPostgres
 ```
 

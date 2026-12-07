@@ -21,8 +21,9 @@ jobs:
         image: postgres:16-alpine
         env:
           POSTGRES_USER: orchestra
-          POSTGRES_PASSWORD: orchestra
           POSTGRES_DB: orchestra_test
+          # Throwaway database reachable only from this job: no password needed.
+          POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432
         options: >-
@@ -74,8 +75,11 @@ jobs:
 
       - name: Test backend
         run: make test
+
+      - name: Test PostgreSQL integration
+        run: go test -count=1 -v -run '^TestPostgres' ./internal/workflow/
         env:
-          ORCHESTRA_TEST_POSTGRES_URL: postgres://orchestra:orchestra@localhost:5432/orchestra_test?sslmode=disable
+          ORCHESTRA_TEST_POSTGRES_URL: postgres://orchestra@localhost:5432/orchestra_test?sslmode=disable
 
       # UI is already built; only compile the Go binary here.
       - name: Build Go binary

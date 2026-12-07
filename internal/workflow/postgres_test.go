@@ -3,7 +3,7 @@ package workflow
 // PostgreSQL integration tests. They run only when ORCHESTRA_TEST_POSTGRES_URL
 // points at a database the tests may create schemas in, for example:
 //
-//	ORCHESTRA_TEST_POSTGRES_URL=postgres://orchestra:orchestra@127.0.0.1:55432/orchestra_test?sslmode=disable
+//	ORCHESTRA_TEST_POSTGRES_URL=postgres://orchestra@127.0.0.1:55432/orchestra_test?sslmode=disable
 //
 // Each test gets its own schema, dropped when the test ends.
 
