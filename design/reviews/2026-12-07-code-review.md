@@ -28,7 +28,7 @@ reference, and update any affected design document in the same change.
 | R-01 | Timed-out signal wait stalls the whole task queue | Critical | Verified | Fixed (#11) |
 | R-02 | Cancel during step execution is overwritten | High | Verified | Fixed (#12) |
 | R-03 | Leases are never renewed; long steps can run twice | High | Code reading | Fixed (#13) |
-| R-04 | `node.maxConcurrentTasks` is ignored; worker is serial | High | Code reading | Open |
+| R-04 | `node.maxConcurrentTasks` is ignored; worker is serial | High | Code reading | Fixed (#14) |
 | R-05 | Callback delivery is not durable | Medium | Code reading | Open |
 | R-06 | PostgreSQL event-sequence race | Medium | Suspected | Open |
 | R-07 | WebSocket dropped every 30 s by API timeout middleware | Medium | Code reading | Open |
@@ -122,7 +122,7 @@ both executions then complete, and the next step is scheduled twice.
 
 ### R-04 — `node.maxConcurrentTasks` is ignored; worker is serial
 
-- [ ] **R-04** · High · Code reading
+- [x] **R-04** · High · Code reading · Fixed in #14
 
 **Where:** `internal/workflow/service.go` (`Start`, `runWorkerPass`); `cmd/app/serve.go`.
 
