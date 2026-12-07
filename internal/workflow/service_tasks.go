@@ -270,7 +270,7 @@ func (s *Service) releaseInterruptedTask(ctx context.Context, task WorkflowTask,
 	}
 
 	s.logger.Warn("released task interrupted by worker shutdown", "taskId", task.ID, "workflowId", task.WorkflowID)
-	s.emitLiveEvent("task.updated", "task", fmt.Sprintf("%d", task.ID), map[string]any{
+	s.emitLiveEvent(liveEventTaskUpdated, "task", fmt.Sprintf("%d", task.ID), map[string]any{
 		"taskId":     task.ID,
 		"workflowId": task.WorkflowID,
 		"status":     StatusPending,
@@ -534,8 +534,8 @@ func (s *Service) applyTaskAction(ctx context.Context, taskID int64, action stri
 	if err != nil {
 		return WorkflowTask{}, err
 	}
-	s.emitLiveEvent("task.updated", "task", fmt.Sprintf("%d", result.ID), result)
-	s.emitLiveEvent("workflow.updated", "workflow", result.WorkflowID, map[string]any{
+	s.emitLiveEvent(liveEventTaskUpdated, "task", fmt.Sprintf("%d", result.ID), result)
+	s.emitLiveEvent(liveEventWorkflowUpdated, "workflow", result.WorkflowID, map[string]any{
 		"workflowId": result.WorkflowID,
 		"status":     instance.Status,
 	})
@@ -697,7 +697,7 @@ func (s *Service) completeTask(ctx context.Context, task WorkflowTask, definitio
 			}()
 		}
 	} else {
-		s.emitLiveEvent("workflow.updated", "workflow", task.WorkflowID, map[string]any{
+		s.emitLiveEvent(liveEventWorkflowUpdated, "workflow", task.WorkflowID, map[string]any{
 			"workflowId": task.WorkflowID,
 			"status":     StatusRunning,
 			"stepIndex":  nextStepIndex,
@@ -764,13 +764,13 @@ func (s *Service) delayTask(ctx context.Context, task WorkflowTask, step StepDef
 		return fmt.Errorf("commit task delay transaction: %w", err)
 	}
 
-	s.emitLiveEvent("task.updated", "task", fmt.Sprintf("%d", task.ID), map[string]any{
+	s.emitLiveEvent(liveEventTaskUpdated, "task", fmt.Sprintf("%d", task.ID), map[string]any{
 		"taskId":     task.ID,
 		"workflowId": task.WorkflowID,
 		"status":     StatusPending,
 		"runAt":      formatTime(runAt),
 	})
-	s.emitLiveEvent("workflow.updated", "workflow", task.WorkflowID, map[string]any{
+	s.emitLiveEvent(liveEventWorkflowUpdated, "workflow", task.WorkflowID, map[string]any{
 		"workflowId": task.WorkflowID,
 		"status":     StatusRunning,
 	})
@@ -844,13 +844,13 @@ func (s *Service) waitTaskForSignal(ctx context.Context, task WorkflowTask, step
 		return fmt.Errorf("commit task wait transaction: %w", err)
 	}
 
-	s.emitLiveEvent("task.updated", "task", fmt.Sprintf("%d", task.ID), map[string]any{
+	s.emitLiveEvent(liveEventTaskUpdated, "task", fmt.Sprintf("%d", task.ID), map[string]any{
 		"taskId":     task.ID,
 		"workflowId": task.WorkflowID,
 		"status":     StatusWaiting,
 		"signalName": wait.SignalName,
 	})
-	s.emitLiveEvent("workflow.updated", "workflow", task.WorkflowID, map[string]any{
+	s.emitLiveEvent(liveEventWorkflowUpdated, "workflow", task.WorkflowID, map[string]any{
 		"workflowId": task.WorkflowID,
 		"status":     StatusRunning,
 	})
@@ -950,13 +950,13 @@ func (s *Service) handleTaskFailure(ctx context.Context, task WorkflowTask, step
 	}
 
 	if task.Attempts < task.MaxAttempts {
-		s.emitLiveEvent("task.updated", "task", fmt.Sprintf("%d", task.ID), map[string]any{
+		s.emitLiveEvent(liveEventTaskUpdated, "task", fmt.Sprintf("%d", task.ID), map[string]any{
 			"taskId":     task.ID,
 			"workflowId": task.WorkflowID,
 			"status":     StatusPending,
 			"error":      execErr.Error(),
 		})
-		s.emitLiveEvent("workflow.updated", "workflow", task.WorkflowID, map[string]any{
+		s.emitLiveEvent(liveEventWorkflowUpdated, "workflow", task.WorkflowID, map[string]any{
 			"workflowId": task.WorkflowID,
 			"status":     StatusRunning,
 			"error":      execErr.Error(),
@@ -969,13 +969,13 @@ func (s *Service) handleTaskFailure(ctx context.Context, task WorkflowTask, step
 			"error":     execErr.Error(),
 		})
 	} else {
-		s.emitLiveEvent("task.failed", "task", fmt.Sprintf("%d", task.ID), map[string]any{
+		s.emitLiveEvent(liveEventTaskFailed, "task", fmt.Sprintf("%d", task.ID), map[string]any{
 			"taskId":     task.ID,
 			"workflowId": task.WorkflowID,
 			"status":     StatusFailed,
 			"error":      execErr.Error(),
 		})
-		s.emitLiveEvent("workflow.failed", "workflow", task.WorkflowID, map[string]any{
+		s.emitLiveEvent(liveEventWorkflowFailed, "workflow", task.WorkflowID, map[string]any{
 			"workflowId": task.WorkflowID,
 			"status":     StatusFailed,
 			"error":      execErr.Error(),
@@ -1035,13 +1035,13 @@ func (s *Service) failTaskNow(ctx context.Context, task WorkflowTask, cause erro
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit terminal failure transaction: %w", err)
 	}
-	s.emitLiveEvent("task.failed", "task", fmt.Sprintf("%d", task.ID), map[string]any{
+	s.emitLiveEvent(liveEventTaskFailed, "task", fmt.Sprintf("%d", task.ID), map[string]any{
 		"taskId":     task.ID,
 		"workflowId": task.WorkflowID,
 		"status":     StatusFailed,
 		"error":      cause.Error(),
 	})
-	s.emitLiveEvent("workflow.failed", "workflow", task.WorkflowID, map[string]any{
+	s.emitLiveEvent(liveEventWorkflowFailed, "workflow", task.WorkflowID, map[string]any{
 		"workflowId": task.WorkflowID,
 		"status":     StatusFailed,
 		"error":      cause.Error(),

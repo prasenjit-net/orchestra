@@ -15,6 +15,14 @@ import (
 	"github.com/prasenjit-net/orchestra/internal/livebus"
 )
 
+// Live event types emitted from several places in the engine.
+const (
+	liveEventTaskUpdated     = "task.updated"
+	liveEventTaskFailed      = "task.failed"
+	liveEventWorkflowUpdated = "workflow.updated"
+	liveEventWorkflowFailed  = "workflow.failed"
+)
+
 var (
 	ErrNotFound            = errors.New("workflow resource not found")
 	ErrVersionNotPublished = errors.New("workflow definition version is not published")

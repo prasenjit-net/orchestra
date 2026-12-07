@@ -459,7 +459,7 @@ func (s *Service) SignalWorkflow(ctx context.Context, workflowID string, input S
 		"payload": decodePayloadForEvent(payload),
 	})
 	for _, taskID := range wokenTaskIDs {
-		s.emitLiveEvent("task.updated", "task", fmt.Sprintf("%d", taskID), map[string]any{
+		s.emitLiveEvent(liveEventTaskUpdated, "task", fmt.Sprintf("%d", taskID), map[string]any{
 			"taskId":     taskID,
 			"workflowId": workflowID,
 			"status":     StatusPending,
