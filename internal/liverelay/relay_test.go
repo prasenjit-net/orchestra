@@ -102,7 +102,7 @@ func waitForEvent(t *testing.T, events <-chan livebus.Event, eventType string, t
 
 // forwardUntilReceived keeps forwarding until the receiver gets the event,
 // which also covers the time the receiver needs to start listening.
-func forwardUntilReceived(t *testing.T, from testNode, to testNode, event livebus.Event) livebus.Event {
+func forwardUntilReceived(t *testing.T, from, to testNode, event livebus.Event) livebus.Event {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
