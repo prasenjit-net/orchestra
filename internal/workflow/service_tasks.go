@@ -225,15 +225,12 @@ func (s *Service) executeClaimedTask(ctx context.Context, task WorkflowTask) err
 // forced worker shutdown to pending, without consuming a retry attempt, so
 // another worker can run it immediately instead of waiting for the lease.
 func (s *Service) releaseInterruptedTask(ctx context.Context, task WorkflowTask, step StepDefinition) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginOwnedTaskTx(ctx, task, "task release")
 	if err != nil {
-		return fmt.Errorf("begin task release transaction: %w", err)
+		return err
 	}
 	defer tx.Rollback()
 	now := time.Now().UTC()
-	if err := s.fenceTaskTx(ctx, tx, task, now); err != nil {
-		return err
-	}
 
 	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
 	if err != nil {
