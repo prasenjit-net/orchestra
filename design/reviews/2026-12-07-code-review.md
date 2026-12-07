@@ -38,7 +38,8 @@ reference, and update any affected design document in the same change.
 | R-11 | `workflow.scriptEnabled` has no effect | Low | Code reading | Fixed (#22) |
 | R-12 | Timestamps stored as non-sortable text | Low | Code reading | Fixed (#23) |
 | R-13 | `mustParseTime` hides parse errors | Low | Code reading | Fixed (#24) |
-| I-01 … I-07 | Improvements | — | — | Open |
+| I-04 | Frontend unit tests | — | — | Done (`68c7912`) |
+| I-01 … I-03, I-05 … I-07 | Other improvements | — | — | Open |
 
 ---
 
@@ -339,10 +340,10 @@ max backoff with jitter; keep the existing field as the base delay.
 
 ### I-04 — Frontend tests
 
-- [ ] **I-04**
+- [x] **I-04** · Implemented in `68c7912`
 
-There are no UI tests. Add Vitest, starting with `ui/src/pages/workflowDesignerModel.ts`
-(graph ↔ `DefinitionDocument` compilation), then API client error handling.
+Vitest covers graph ↔ workflow definition compilation and API client error handling.
+Run `npm test --prefix ui` locally; CI runs the same command.
 
 ### I-05 — Split oversized UI pages
 

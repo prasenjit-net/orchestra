@@ -77,6 +77,7 @@ On the first controller start, Orchestra creates an `admin` user and writes a on
 | `make test` | Run Go tests |
 | `make lint` | `go vet` the backend |
 | `make lint-ui` | ESLint the frontend |
+| `npm test --prefix ui` | Run frontend unit tests |
 | `make fmt` | `go fmt` the backend |
 | `make clean` | Remove build artefacts and `node_modules` |
 

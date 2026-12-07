@@ -1,6 +1,6 @@
-import type { Edge, Node } from '@xyflow/react'
+import { MarkerType, Position, type Edge, type Node } from '@xyflow/react'
 import type { MappingField, PrecedingStep } from '../components/ContextExpressionPicker'
-import type { JSONSchemaDocument, WorkflowActivity, WorkflowTransitionCondition } from '../types'
+import type { JSONSchemaDocument, WorkflowActivity, WorkflowDefinitionDocument, WorkflowStepTransition, WorkflowTransitionCondition } from '../types'
 
 export type InputRow = {
   id: string
@@ -50,6 +50,317 @@ export type ActivityFlowNode = Node<ActivityNodeData, 'activity'>
 export const startNodeID = 'workflow-start'
 export const endNodeID = 'workflow-end'
 export const terminalTransitionTarget = '__end__'
+
+function makeStartNode(): FlowNode {
+  return {
+    id: startNodeID,
+    type: 'input',
+    position: { x: 80, y: 220 },
+    sourcePosition: Position.Right,
+    draggable: true,
+    selectable: true,
+    data: { label: 'Start' },
+    style: {
+      width: 120,
+      borderRadius: 14,
+      border: '1px solid #34d399',
+      background: '#ecfdf5',
+      color: '#065f46',
+      fontWeight: 700,
+    },
+  }
+}
+
+function makeEndNode(): FlowNode {
+  return {
+    id: endNodeID,
+    type: 'output',
+    position: { x: 980, y: 220 },
+    targetPosition: Position.Left,
+    draggable: true,
+    selectable: true,
+    data: { label: 'End' },
+    style: {
+      width: 120,
+      borderRadius: 14,
+      border: '1px solid #cbd5e1',
+      background: '#f8fafc',
+      color: '#0f172a',
+      fontWeight: 700,
+    },
+  }
+}
+
+export function makeBaseEdge(source: string, target: string, data?: EdgeConditionData): Edge {
+  return {
+    id: `${source}-${target}-${makeID('edge')}`,
+    source,
+    target,
+    type: 'conditional',
+    markerEnd: { type: MarkerType.ArrowClosed },
+    data: data ?? {},
+  }
+}
+
+export function createActivityNode(activity: WorkflowActivity, position: { x: number; y: number }, label?: string, input?: unknown): ActivityFlowNode {
+  return {
+    id: makeID('step'),
+    type: 'activity',
+    position,
+    sourcePosition: Position.Right,
+    targetPosition: Position.Left,
+    data: {
+      label: label ?? makeStepName(activity.name || activityDisplayName(activity)),
+      activityName: activity.name,
+      description: activity.description,
+      inputRows: rowsFromInput(input, activity.exampleInput),
+      maxAttempts: 1,
+      backoffSeconds: 0,
+    },
+  }
+}
+
+export function initialGraph() {
+  return {
+    nodes: [makeStartNode(), makeEndNode()],
+    edges: [makeBaseEdge(startNodeID, endNodeID)],
+  }
+}
+
+export function buildGraphFromDefinition(definition: WorkflowDefinitionDocument, activitiesByName: Map<string, WorkflowActivity>) {
+  const nodes: FlowNode[] = [makeStartNode(), makeEndNode()]
+  const edges: Edge[] = []
+
+  // Build nodeId lookup by step name
+  const nodeIdByName = new Map<string, string>()
+  const stepNodes: { node: ActivityFlowNode; step: WorkflowDefinitionDocument['steps'][number]; index: number }[] = []
+
+  definition.steps.forEach((step, index) => {
+    const activity = activitiesByName.get(step.activity) ?? {
+      name: step.activity,
+      description: 'Custom workflow activity',
+      category: 'custom',
+    }
+    const node = createActivityNode(activity, step.layout ?? { x: 260 + index * 240, y: 220 }, step.name, step.input)
+    node.id = `step-${index + 1}`
+    node.data.maxAttempts = step.retry?.maxAttempts ?? 1
+    node.data.backoffSeconds = step.retry?.backoffSeconds ?? 0
+    nodes.push(node)
+    nodeIdByName.set(step.name, node.id)
+    stepNodes.push({ node, step, index })
+  })
+
+  // Connect Start → first step
+  if (stepNodes.length > 0) {
+    edges.push(makeBaseEdge(startNodeID, stepNodes[0].node.id))
+  } else {
+    edges.push(makeBaseEdge(startNodeID, endNodeID))
+  }
+
+  // For each step, wire edges based on transitions
+  stepNodes.forEach(({ node, step, index }) => {
+    const transitions: WorkflowStepTransition[] | null | undefined = step.transitions
+    if (transitions == null) {
+      // Linear: go to next step or End
+      const nextId = index + 1 < stepNodes.length ? stepNodes[index + 1].node.id : endNodeID
+      edges.push(makeBaseEdge(node.id, nextId, { implicit: true }))
+    } else if (transitions.length > 0) {
+      // Branching: one edge per transition
+      for (const t of transitions) {
+        const targetId = nodeIdByName.get(t.to) ?? endNodeID
+        edges.push(makeBaseEdge(node.id, targetId, {
+          label: t.label,
+          condition: t.condition as EdgeConditionData['condition'],
+        }))
+      }
+    }
+  })
+
+  return { nodes, edges }
+}
+
+function indexOutgoingEdges(edges: Edge[]) {
+  const outgoingEdges = new Map<string, Edge[]>()
+  for (const edge of edges) {
+    outgoingEdges.set(edge.source, [...(outgoingEdges.get(edge.source) ?? []), edge])
+  }
+  return outgoingEdges
+}
+
+function discoverOrderedStepIDs(nodeMap: Map<string, Node>, outgoingEdges: Map<string, Edge[]>, firstNodeID: string) {
+  const orderedStepIds: string[] = []
+  const visited = new Set<string>()
+  const bfsQueue: string[] = [firstNodeID]
+
+  while (bfsQueue.length > 0) {
+    const currentID = bfsQueue.shift()!
+    if (visited.has(currentID) || currentID === endNodeID) continue
+    visited.add(currentID)
+
+    const node = nodeMap.get(currentID)
+    if (node?.type !== 'activity') continue
+    orderedStepIds.push(currentID)
+
+    for (const edge of outgoingEdges.get(currentID) ?? []) {
+      if (!visited.has(edge.target)) bfsQueue.push(edge.target)
+    }
+  }
+  return orderedStepIds
+}
+
+function buildStepNameMap(orderedStepIds: string[], nodeMap: Map<string, Node>) {
+  const stepNameByNodeId = new Map<string, string>()
+  const seenStepNames = new Set<string>()
+  for (const nodeId of orderedStepIds) {
+    const node = nodeMap.get(nodeId) as ActivityFlowNode
+    const stepName = node.data.label.trim()
+    validateStepName(stepName)
+    if (seenStepNames.has(stepName)) {
+      throw new Error(`Step name "${stepName}" must be unique.`)
+    }
+    seenStepNames.add(stepName)
+    stepNameByNodeId.set(nodeId, stepName)
+  }
+  return stepNameByNodeId
+}
+
+function edgeToStepTransition(edge: Edge, stepNameByNodeId: Map<string, string>): WorkflowStepTransition {
+  const edgeData = edge.data as EdgeConditionData | undefined
+  const target = edge.target === endNodeID
+    ? terminalTransitionTarget
+    : (stepNameByNodeId.get(edge.target) ?? edge.target)
+  return {
+    to: target,
+    label: edgeData?.label,
+    condition: edgeData?.condition,
+  }
+}
+
+function compileSingleActivityTransition(
+  edge: Edge,
+  index: number,
+  orderedStepIds: string[],
+  stepNameByNodeId: Map<string, string>,
+): WorkflowStepTransition[] | undefined {
+  const edgeData = edge.data as EdgeConditionData | undefined
+  const nextName = stepNameByNodeId.get(edge.target)
+  const nextIndex = orderedStepIds.indexOf(edge.target)
+  if (!edgeData?.condition && !edgeData?.label && nextIndex === index + 1 && nextName) {
+    return undefined
+  }
+  return [{
+    to: nextName ?? edge.target,
+    label: edgeData?.label,
+    condition: edgeData?.condition,
+  }]
+}
+
+function compileMultipleTransitions(
+  edges: Edge[],
+  stepName: string,
+  stepNameByNodeId: Map<string, string>,
+): WorkflowStepTransition[] {
+  const defaultEdges = edges.filter((edge) => !(edge.data as EdgeConditionData | undefined)?.condition)
+  if (defaultEdges.length !== 1) {
+    throw new Error(`Step "${stepName}" with multiple outgoing edges needs exactly one default edge without a condition.`)
+  }
+  return edges.map((edge) => edgeToStepTransition(edge, stepNameByNodeId))
+}
+
+function compileStepTransitions(
+  nodeId: string,
+  index: number,
+  stepName: string,
+  orderedStepIds: string[],
+  outgoingEdges: Map<string, Edge[]>,
+  stepNameByNodeId: Map<string, string>,
+): WorkflowStepTransition[] | undefined {
+  const outs = outgoingEdges.get(nodeId) ?? []
+  if (outs.length === 0) {
+    return []
+  }
+
+  const toActivity = outs.filter((edge) => edge.target !== endNodeID)
+  const toEnd = outs.filter((edge) => edge.target === endNodeID)
+  if (toActivity.length === 1 && toEnd.length === 0) {
+    return compileSingleActivityTransition(toActivity[0], index, orderedStepIds, stepNameByNodeId)
+  }
+  if (outs.length > 1) {
+    return compileMultipleTransitions(outs, stepName, stepNameByNodeId)
+  }
+  if (toEnd.length === 1) {
+    const edgeData = toEnd[0].data as EdgeConditionData | undefined
+    const isImplicitEnd = index === orderedStepIds.length - 1 && edgeData?.implicit && !edgeData.condition && !edgeData.label
+    return isImplicitEnd ? undefined : [edgeToStepTransition(toEnd[0], stepNameByNodeId)]
+  }
+  return outs.map((edge) => edgeToStepTransition(edge, stepNameByNodeId))
+}
+
+export function compileDocument(
+  name: string,
+  description: string,
+  nodes: Node[],
+  edges: Edge[],
+  options: { startSchemaId?: string; endSchemaId?: string; endOutputRows: InputRow[] },
+): WorkflowDefinitionDocument {
+  if (!name.trim()) {
+    throw new Error('Workflow name is required.')
+  }
+
+  const activityNodes = nodes.filter((node) => node.type === 'activity') as ActivityFlowNode[]
+  if (activityNodes.length === 0) {
+    throw new Error('Add at least one activity node before saving.')
+  }
+
+  const nodeMap = new Map(nodes.map((node) => [node.id, node]))
+  const outgoingEdges = indexOutgoingEdges(edges)
+
+  const startTargets = outgoingEdges.get(startNodeID) ?? []
+  if (startTargets.length !== 1) {
+    throw new Error('The start node must connect to exactly one step.')
+  }
+
+  const orderedStepIds = discoverOrderedStepIDs(nodeMap, outgoingEdges, startTargets[0].target)
+
+  if (orderedStepIds.length !== activityNodes.length) {
+    throw new Error('All activity nodes must be reachable from Start.')
+  }
+
+  const stepNameByNodeId = buildStepNameMap(orderedStepIds, nodeMap)
+
+  const steps = orderedStepIds.map((nodeId, index) => {
+    const node = nodeMap.get(nodeId) as ActivityFlowNode
+    const nodeData = node.data
+    const stepName = nodeData.label.trim()
+
+    const transitions = compileStepTransitions(nodeId, index, stepName, orderedStepIds, outgoingEdges, stepNameByNodeId)
+
+    return {
+      name: stepName,
+      activity: nodeData.activityName,
+      input: buildInputPayload(nodeData.inputRows),
+      retry: {
+        maxAttempts: Math.max(1, Number(nodeData.maxAttempts) || 1),
+        backoffSeconds: Math.max(0, Number(nodeData.backoffSeconds) || 0),
+      },
+      layout: {
+        x: Math.round(node.position.x),
+        y: Math.round(node.position.y),
+      },
+      transitions,
+    }
+  })
+
+  const endOutput = buildInputPayload(options.endOutputRows)
+  return {
+    name: name.trim(),
+    description: description.trim(),
+    startSchemaId: options.startSchemaId || undefined,
+    endSchemaId: options.endSchemaId || undefined,
+    endOutput: Object.keys(endOutput).length > 0 ? endOutput : undefined,
+    steps,
+  }
+}
 
 const stepNamePattern = /^[a-z0-9_-]+$/
 

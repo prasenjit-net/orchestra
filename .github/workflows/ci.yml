@@ -73,6 +73,9 @@ jobs:
       - name: Lint frontend
         run: make lint-ui
 
+      - name: Test frontend
+        run: npm test --prefix ui
+
       - name: Test backend
         run: make test
 
