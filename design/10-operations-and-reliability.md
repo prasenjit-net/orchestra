@@ -203,7 +203,6 @@ on:
 ## Reliability limitations
 
 - No cross-process live event transport.
-- No lease heartbeat for long-running activities.
 - No durable outbox for callbacks or live events.
 - No exactly-once external side effects.
 - No process-local worker pool despite configured concurrency metadata.
