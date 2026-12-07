@@ -34,7 +34,7 @@ reference, and update any affected design document in the same change.
 | R-07 | WebSocket dropped every 30 s by API timeout middleware | Medium | Verified | Fixed (#18) |
 | R-08 | Slow AI endpoints exceed server `WriteTimeout` | Medium | Verified | Fixed (#19) |
 | R-09 | Live events do not cross nodes; UI shows stale data | Medium | Verified | Fixed (#20) |
-| R-10 | `http-request` activity allows requests to internal networks | Medium | Code reading | Open |
+| R-10 | `http-request` activity allows requests to internal networks | Medium | Code reading | Fixed (#21) |
 | R-11 | `workflow.scriptEnabled` has no effect | Low | Code reading | Open |
 | R-12 | Timestamps stored as non-sortable text | Low | Code reading | Open |
 | R-13 | `mustParseTime` hides parse errors | Low | Code reading | Open |
@@ -244,7 +244,7 @@ runs processed by other nodes look frozen for up to 5 minutes.
 
 ### R-10 — `http-request` activity allows requests to internal networks
 
-- [ ] **R-10** · Medium · Code reading
+- [x] **R-10** · Medium · Code reading · Fixed in #21
 
 **Where:** `internal/workflow/activities.go` (`validateHTTPRequestURL`); MCP server URLs;
 `http-get` / `http-post` / `webhook` aliases.
