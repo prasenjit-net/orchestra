@@ -59,7 +59,8 @@ work, not implemented behavior.
 - API key secrets and session tokens are stored only as hashes and are never recoverable.
 - Workflow state changes and durable workflow events are committed transactionally.
 - External effects may be delivered more than once after lease expiry or process failure;
-  activities that cause side effects must be designed for idempotency.
+  activities that cause side effects must be designed for idempotency. Each task records
+  exactly one outcome (see "Delivery guarantees" in `03-workflow-engine.md`).
 - The embedded UI and Go API are released as one versioned artifact.
 
 ## Primary source map

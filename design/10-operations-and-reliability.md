@@ -8,7 +8,9 @@ of which is required to reconstruct persisted workflow status.
 
 The execution guarantee is at-least-once at the activity boundary. Database transitions
 are transactional, but external calls are outside the transaction and may be repeated
-after a crash or lease expiry.
+after a crash, lease loss, or forced shutdown. Each task still records exactly one
+outcome, callbacks are durable and at-least-once, and live events are best effort; see
+"Delivery guarantees" in `03-workflow-engine.md`.
 
 ## Health signals
 

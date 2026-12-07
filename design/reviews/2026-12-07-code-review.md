@@ -5,7 +5,7 @@
 | Baseline commit | `b40a9c4` (main) |
 | Scope | Go backend in depth (`internal/workflow`, `internal/api`, `internal/server`, `internal/livebus`, `cmd/app`); UI skimmed |
 | Checks at baseline | `go vet ./...` clean; `go test ./...` passes |
-| Status | Open — tick tasks off as they land |
+| Status | Complete — every item is fixed or implemented (see the summary below) |
 
 This document records defects and improvement work found during a review of the
 codebase. Unlike the numbered design documents, it describes **known gaps, not
@@ -38,8 +38,13 @@ reference, and update any affected design document in the same change.
 | R-11 | `workflow.scriptEnabled` has no effect | Low | Code reading | Fixed (#22) |
 | R-12 | Timestamps stored as non-sortable text | Low | Code reading | Fixed (#23) |
 | R-13 | `mustParseTime` hides parse errors | Low | Code reading | Fixed (#24) |
-| I-04 | Frontend unit tests | — | — | Done (`68c7912`) |
-| I-01 … I-03, I-05 … I-07 | Other improvements | — | — | Open |
+| I-01 | Share task state-transition code | Improvement | — | Done (#27) |
+| I-02 | Exponential backoff with jitter for retries | Improvement | — | Done (#28) |
+| I-03 | Race detector and Postgres in CI; concurrency tests | Improvement | — | Done (#17, #29) |
+| I-04 | Frontend unit tests | Improvement | — | Done (#25; extended in #31) |
+| I-05 | Split oversized UI pages | Improvement | — | Done (#31) |
+| I-06 | Bring CLAUDE.md up to date | Improvement | — | Done (#32) |
+| I-07 | Document delivery semantics | Improvement | — | Done (#32) |
 
 ---
 
@@ -359,7 +364,7 @@ Run `npm test --prefix ui` locally; CI runs the same command.
 
 ### I-06 — Bring CLAUDE.md up to date
 
-- [ ] **I-06**
+- [x] **I-06**
 
 CLAUDE.md still describes `/ext/*` as unauthenticated and AI enhancement as GPT-4o only,
 and omits `internal/auth`, `internal/database`, clustering/nodes, import/export, JSON
@@ -367,7 +372,7 @@ schemas and the Postgres option. Point it at `design/` as the canonical referenc
 
 ### I-07 — Document delivery semantics
 
-- [ ] **I-07**
+- [x] **I-07** ("Delivery guarantees" in `design/03-workflow-engine.md`)
 
 Once R-02, R-03 and R-05 land, update `design/03-workflow-engine.md` and
 `design/10-operations-and-reliability.md` to state the guarantees explicitly:
@@ -389,3 +394,5 @@ at-least-once activity execution, single completion per task, and durable callba
 | Date | Change |
 |---|---|
 | 2026-12-07 | Initial review at `b40a9c4`. |
+| 2026-12-07 | R-01 to R-13 fixed (#11–#24); review verified R-06 to R-09 by reproduction. |
+| 2026-12-07 | I-01 to I-07 implemented (#25, #27–#32). Review complete. |
