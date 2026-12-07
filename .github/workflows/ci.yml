@@ -73,6 +73,9 @@ jobs:
       - name: Lint frontend
         run: make lint-ui
 
+      - name: Test frontend
+        run: make test-ui
+
       # The race detector catches unsynchronized access in the worker pool,
       # lease renewal, callbacks and live relay.
       - name: Test backend

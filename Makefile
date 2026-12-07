@@ -17,7 +17,7 @@ LD_FLAGS := -s -w \
 	-X github.com/prasenjit-net/orchestra/internal/version.Commit=$(COMMIT) \
 	-X github.com/prasenjit-net/orchestra/internal/version.BuildDate=$(BUILD_DATE)
 
-.PHONY: all build build-ui build-go run dev dev-ui dev-all test lint lint-ui fmt install-deps clean init help
+.PHONY: all build build-ui build-go run dev dev-ui dev-all test test-ui lint lint-ui fmt install-deps clean init help
 
 all: build
 
@@ -56,6 +56,10 @@ test:
 	@echo "> Running Go tests…"
 	$(GO) test $(GO_TEST_FLAGS) $(GO_PACKAGES)
 
+test-ui:
+	@echo "> Running UI tests…"
+	cd $(UI_DIR) && npm test
+
 lint:
 	@echo "> Running go vet…"
 	$(GO) vet $(GO_PACKAGES)
@@ -92,6 +96,7 @@ help:
 	@echo "  dev-ui      Run the Vite development server"
 	@echo "  dev-all     Run backend and frontend together"
 	@echo "  test        Run Go tests"
+	@echo "  test-ui     Run UI unit tests (Vitest)"
 	@echo "  lint        Run go vet"
 	@echo "  lint-ui     Run frontend lint"
 	@echo "  install-deps Install Go and UI dependencies"

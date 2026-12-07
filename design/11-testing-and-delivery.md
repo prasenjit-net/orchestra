@@ -29,11 +29,13 @@ servers. A test must not use production credentials or external network calls.
 
 ## Frontend checks
 
-The current frontend has TypeScript build and ESLint checks but no committed unit,
-component, or browser automation suite. Required automated checks are:
+The frontend has TypeScript build and ESLint checks plus Vitest unit tests for pure
+logic, starting with the workflow designer model (`ui/src/pages/*.test.ts`). Tests run
+in Node without a DOM. Required automated checks are:
 
 ```text
 cd ui && npm run lint
+cd ui && npm test        # or: make test-ui
 cd ui && npm run build
 ```
 
@@ -41,8 +43,8 @@ UI changes also require manual verification for relevant desktop/mobile states,
 light/dark/system themes, permission variants, loading/error/empty/pending states,
 keyboard behavior, and modal/editor layout.
 
-Adding Vitest/Testing Library for stateful components and Playwright for critical user
-flows is a recommended future improvement, not a current CI capability.
+Component tests (Testing Library with a DOM environment) and Playwright for critical
+user flows are recommended future improvements, not current CI capabilities.
 
 ## Standard local validation
 
@@ -117,7 +119,7 @@ the only synchronization mechanism.
 3. Download Go modules and install UI packages with `npm ci`.
 4. Build UI so embedded assets exist.
 5. Run backend vet.
-6. Run frontend lint.
+6. Run frontend lint and unit tests.
 7. Run backend tests.
 8. Compile the Go binary.
 

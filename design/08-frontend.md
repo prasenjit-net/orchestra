@@ -183,7 +183,6 @@ The frontend may validate early for usability but cannot define security or work
 validity. It must not infer provider credential presence from raw/masked configuration,
 trust WebSocket payloads as canonical data, or persist secrets in local storage.
 
-There is currently no automated browser/unit test suite in `ui/package.json`; lint and
-production compilation are the enforced frontend checks. High-risk interaction changes
-therefore require deliberate manual browser verification until test infrastructure is
-added.
+Pure logic is covered by Vitest unit tests (`npm test`), starting with
+`workflowDesignerModel.ts`. There are no component or browser tests yet, so high-risk
+interaction changes still require deliberate manual browser verification.

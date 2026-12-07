@@ -343,7 +343,7 @@ max backoff with jitter; keep the existing field as the base delay.
 
 ### I-04 — Frontend tests
 
-- [ ] **I-04**
+- [x] **I-04** (Vitest with `workflowDesignerModel.test.ts`; `make test-ui` in CI. API client tests are still open.)
 
 There are no UI tests. Add Vitest, starting with `ui/src/pages/workflowDesignerModel.ts`
 (graph ↔ `DefinitionDocument` compilation), then API client error handling.
