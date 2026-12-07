@@ -290,8 +290,9 @@ the same second (`…:00.12Z` sorts after `…:00.123Z`). Claims and lease expir
 by under a second, and ordering can be wrong.
 
 **Fix.**
-- [ ] Use a fixed-width layout (`2006-01-02T15:04:05.000000000Z`) for all stored times,
-      keeping reads backward compatible.
+- [x] Use a fixed-width layout (`2006-01-02T15:04:05.000000000Z`) for all stored times,
+      keeping reads backward compatible. (Applies to the auth store too, which compares
+      session and audit expiry the same way.)
 - [ ] Or use native timestamp columns on Postgres.
 
 ---

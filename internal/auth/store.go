@@ -42,7 +42,9 @@ func (s *Store) txQueryRow(ctx context.Context, tx *sql.Tx, query string, args .
 	return tx.QueryRowContext(ctx, s.rebind(query), args...) // NOSONAR -- queries are internal SQL templates; all external values remain bound parameters.
 }
 
-func formatTime(value time.Time) string { return value.UTC().Format(time.RFC3339Nano) }
+// formatTime renders a timestamp for storage; see appdb.TimestampLayout for
+// why the width is fixed.
+func formatTime(value time.Time) string { return appdb.FormatTimestamp(value) }
 
 func parseTime(value string) (time.Time, error) {
 	result, err := time.Parse(time.RFC3339Nano, value)

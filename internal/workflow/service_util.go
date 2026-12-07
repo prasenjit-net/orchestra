@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	appdb "github.com/prasenjit-net/orchestra/internal/database"
 )
 
 func ensureDatabasePath(path string) error {
@@ -31,8 +33,10 @@ func generateID(prefix string) string {
 	return fmt.Sprintf("%s-%s", prefix, hex.EncodeToString(raw[:]))
 }
 
+// formatTime renders a timestamp for storage; see appdb.TimestampLayout for
+// why the width is fixed.
 func formatTime(t time.Time) string {
-	return t.UTC().Format(time.RFC3339Nano)
+	return appdb.FormatTimestamp(t)
 }
 
 func mustParseTime(value string) time.Time {

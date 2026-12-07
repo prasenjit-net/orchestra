@@ -223,8 +223,14 @@ single connection serializes all writers.
 
 ## Time and JSON representation
 
-Application timestamps are normalized to UTC and persisted as text representations
-compatible across SQLite and PostgreSQL. Boolean compatibility fields use integers in
+Application timestamps are normalized to UTC and persisted as text in a fixed-width
+layout, `2006-01-02T15:04:05.000000000Z` (`database.TimestampLayout`), compatible across
+SQLite and PostgreSQL. Queries compare timestamp columns as text (task claims, lease
+expiry, callback scheduling, session and audit expiry), so every value has nine
+fraction digits and text order matches time order. Values written by earlier versions
+in variable-width RFC 3339 still parse; within a single second they may compare out of
+order against new values until rewritten, which only affects rows created before the
+upgrade. Boolean compatibility fields use integers in
 portable DDL. Structured domain content is stored as JSON text and decoded at service
 boundaries.
 
