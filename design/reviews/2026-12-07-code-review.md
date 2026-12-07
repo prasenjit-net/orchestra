@@ -316,7 +316,7 @@ a task look immediately runnable or expired.
 
 ### I-01 — Share task state-transition code
 
-- [ ] **I-01**
+- [x] **I-01** (`inOwnedTaskTxn` / `ownedTaskTxn` in `internal/workflow/task_transitions.go`)
 
 `completeTask`, `delayTask`, `waitTaskForSignal`, `handleTaskFailure` and `failTaskNow`
 each repeat: begin tx → load instance → append events → update task → update instance →
