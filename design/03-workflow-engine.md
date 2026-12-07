@@ -28,7 +28,8 @@ Each step contains:
 - unique `name`;
 - registered `activity` name;
 - activity-specific JSON `input`;
-- retry policy (`maxAttempts`, `backoffSeconds`);
+- retry policy (`maxAttempts`, `backoffSeconds`, and optional `backoffMultiplier`,
+  `maxBackoffSeconds`, `jitter`);
 - visual layout (`x`, `y`);
 - transitions.
 
@@ -193,8 +194,17 @@ new callback.
 ## Retry and failure
 
 Every claim increments `attempts`. When an activity fails before `maxAttempts`, the task
-returns to pending with `run_at = now + backoffSeconds`, the last error is stored, and an
-`ActivityRetryScheduled` event is appended. Exhaustion marks both task and workflow
+returns to pending with `run_at = now + delay`, the last error is stored, and an
+`ActivityRetryScheduled` event (including `runAt` and `backoffMs`) is appended. After
+failed attempt *n* the delay is:
+
+1. `backoffSeconds × backoffMultiplier^(n-1)`; a multiplier of 0 or 1, the default,
+   keeps every delay at `backoffSeconds`;
+2. capped at `maxBackoffSeconds` when set, and always at 24 hours;
+3. with `jitter`, drawn uniformly between 50% and 100% of that value, so runs that
+   fail together do not retry in lockstep.
+
+Validation rejects negative values and multipliers outside `0` or `1`–`10`. Exhaustion marks both task and workflow
 failed and appends terminal failure events.
 
 Operator retry resets attempts and state. Requeue preserves the broader task identity

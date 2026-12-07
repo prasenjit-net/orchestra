@@ -15,6 +15,9 @@ export type ActivityNodeData = {
   inputRows: InputRow[]
   maxAttempts: number
   backoffSeconds: number
+  backoffMultiplier: number
+  maxBackoffSeconds: number
+  jitter: boolean
 }
 
 export type BasicNodeData = {
@@ -116,6 +119,9 @@ export function createActivityNode(activity: WorkflowActivity, position: { x: nu
       inputRows: rowsFromInput(input, activity.exampleInput),
       maxAttempts: 1,
       backoffSeconds: 0,
+      backoffMultiplier: 1,
+      maxBackoffSeconds: 0,
+      jitter: false,
     },
   }
 }
@@ -145,6 +151,9 @@ export function buildGraphFromDefinition(definition: WorkflowDefinitionDocument,
     node.id = `step-${index + 1}`
     node.data.maxAttempts = step.retry?.maxAttempts ?? 1
     node.data.backoffSeconds = step.retry?.backoffSeconds ?? 0
+    node.data.backoffMultiplier = step.retry?.backoffMultiplier ?? 1
+    node.data.maxBackoffSeconds = step.retry?.maxBackoffSeconds ?? 0
+    node.data.jitter = step.retry?.jitter ?? false
     nodes.push(node)
     nodeIdByName.set(step.name, node.id)
     stepNodes.push({ node, step, index })
@@ -342,6 +351,7 @@ export function compileDocument(
       retry: {
         maxAttempts: Math.max(1, Number(nodeData.maxAttempts) || 1),
         backoffSeconds: Math.max(0, Number(nodeData.backoffSeconds) || 0),
+        ...optionalBackoffFields(nodeData),
       },
       layout: {
         x: Math.round(node.position.x),
@@ -691,4 +701,22 @@ export function getPrecedingSteps(
     }
   }
   return result
+}
+
+/**
+ * The optional exponential-backoff fields of a step's retry policy, leaving
+ * out default values so documents of steps that don't use them stay unchanged.
+ */
+export function optionalBackoffFields(retry: {
+  backoffMultiplier?: number
+  maxBackoffSeconds?: number
+  jitter?: boolean
+} | undefined): { backoffMultiplier?: number; maxBackoffSeconds?: number; jitter?: boolean } {
+  const multiplier = Number(retry?.backoffMultiplier) || 0
+  const maxBackoff = Math.max(0, Math.floor(Number(retry?.maxBackoffSeconds) || 0))
+  return {
+    backoffMultiplier: multiplier > 1 ? multiplier : undefined,
+    maxBackoffSeconds: maxBackoff > 0 ? maxBackoff : undefined,
+    jitter: retry?.jitter ? true : undefined,
+  }
 }

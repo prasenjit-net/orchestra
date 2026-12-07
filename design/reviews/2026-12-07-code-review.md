@@ -327,7 +327,7 @@ check and future invariants live in one place.
 
 ### I-02 — Exponential backoff with jitter for retries
 
-- [ ] **I-02**
+- [x] **I-02** (`backoffMultiplier`, `maxBackoffSeconds`, `jitter` in `RetryPolicy`; `internal/workflow/retry.go`)
 
 `handleTaskFailure` uses a fixed `retry.backoffSeconds`. Add an optional multiplier and
 max backoff with jitter; keep the existing field as the base delay.

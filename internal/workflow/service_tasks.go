@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -733,12 +734,14 @@ func (s *Service) handleTaskFailure(ctx context.Context, task WorkflowTask, step
 // scheduleRetry puts a failed task back in the queue after its backoff.
 func (s *Service) scheduleRetry(ctx context.Context, task WorkflowTask, step StepDefinition, execErr error) error {
 	return s.inOwnedTaskTxn(ctx, task, "task failure", func(ctx context.Context, t *ownedTaskTxn) error {
-		nextRunAt := t.now.Add(time.Duration(step.Retry.BackoffSeconds) * time.Second)
+		delay := retryDelay(step.Retry, task.Attempts, rand.Float64) // NOSONAR -- jitter only spreads retries out; not security-sensitive
+		nextRunAt := t.now.Add(delay)
 		if err := t.appendEvent(ctx, "ActivityRetryScheduled", stepPayload(task, step, map[string]any{
 			"attempt":     task.Attempts,
 			"maxAttempts": task.MaxAttempts,
 			"error":       execErr.Error(),
 			"runAt":       formatTime(nextRunAt),
+			"backoffMs":   delay.Milliseconds(),
 		})); err != nil {
 			return err
 		}
