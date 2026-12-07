@@ -31,7 +31,7 @@ reference, and update any affected design document in the same change.
 | R-04 | `node.maxConcurrentTasks` is ignored; worker is serial | High | Code reading | Fixed (#14) |
 | R-05 | Callback delivery is not durable | Medium | Code reading | Fixed (#15) |
 | R-06 | PostgreSQL event-sequence race | Medium | Verified | Fixed (#17) |
-| R-07 | WebSocket dropped every 30 s by API timeout middleware | Medium | Verified | Open |
+| R-07 | WebSocket dropped every 30 s by API timeout middleware | Medium | Verified | Fixed (#18) |
 | R-08 | Slow AI endpoints exceed server `WriteTimeout` | Medium | Suspected | Open |
 | R-09 | Live events do not cross nodes; UI shows stale data | Medium | Code reading | Open |
 | R-10 | `http-request` activity allows requests to internal networks | Medium | Code reading | Open |
@@ -187,7 +187,7 @@ again. On SQLite, the single connection serializes access, which hides this.
 
 ### R-07 — WebSocket dropped every 30 s by API timeout middleware
 
-- [ ] **R-07** · Medium · Code reading
+- [x] **R-07** · Medium · Fixed in #18 · Verified
 
 **Where:** `internal/api/router.go` (`middleware.Timeout(30 * time.Second)` on the whole
 router); `internal/api/handler_stream.go` uses `r.Context()`.
