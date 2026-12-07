@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"strings"
 	"time"
 )
@@ -146,6 +144,9 @@ func (s *Service) StartWorkflowWithInput(ctx context.Context, in StartWorkflowIn
 		if err := s.updateInstanceTx(ctx, tx, instance, snapshotFromInstance(instance), nil); err != nil {
 			return WorkflowInstance{}, err
 		}
+		if err := s.enqueueCallbackTx(ctx, tx, instance, now); err != nil {
+			return WorkflowInstance{}, err
+		}
 	} else {
 		firstStep := details.Document.Steps[0]
 		sequence, err = s.appendEventTx(ctx, tx, instance.ID, sequence, "ActivityScheduled", map[string]any{
@@ -171,6 +172,9 @@ func (s *Service) StartWorkflowWithInput(ctx context.Context, in StartWorkflowIn
 		return WorkflowInstance{}, fmt.Errorf("commit workflow transaction: %w", err)
 	}
 	s.notifyWorker()
+	if instance.Status == StatusCompleted && instance.CallbackURL != "" {
+		s.notifyCallbacks()
+	}
 
 	result, err := s.GetWorkflow(ctx, instance.ID)
 	if err != nil {
@@ -507,9 +511,15 @@ func (s *Service) CancelWorkflow(ctx context.Context, workflowID string) (Workfl
 	if err := s.updateInstanceTx(ctx, tx, instance, snapshotFromInstance(instance), nil); err != nil {
 		return WorkflowInstance{}, err
 	}
+	if err := s.enqueueCallbackTx(ctx, tx, instance, now); err != nil {
+		return WorkflowInstance{}, err
+	}
 
 	if err := tx.Commit(); err != nil {
 		return WorkflowInstance{}, fmt.Errorf("commit workflow cancel transaction: %w", err)
+	}
+	if instance.CallbackURL != "" {
+		s.notifyCallbacks()
 	}
 
 	result, err := s.GetWorkflow(ctx, workflowID)
@@ -673,75 +683,6 @@ func (s *Service) updateInstanceTx(ctx context.Context, tx *sql.Tx, instance Wor
 	}
 
 	return nil
-}
-
-func (s *Service) deliverCallback(instance WorkflowInstance) {
-	if instance.CallbackURL == "" {
-		return
-	}
-	payload, err := json.Marshal(map[string]any{
-		"workflowId":   instance.ID,
-		"definitionId": instance.DefinitionID,
-		"status":       instance.Status,
-		"output":       decodeJSONObject(instance.LastOutput),
-		"context":      decodeJSONObject(instance.Context),
-		"completedAt":  formatTime(instance.UpdatedAt),
-	})
-	if err != nil {
-		s.logger.Error("callback: marshal payload", "workflowId", instance.ID, "error", err)
-		return
-	}
-
-	delays := []time.Duration{0, 5 * time.Second, 15 * time.Second, 45 * time.Second}
-	var lastErr error
-	for attempt, delay := range delays {
-		if delay > 0 {
-			time.Sleep(delay)
-		}
-		lastErr = s.doCallbackAttempt(instance.CallbackURL, instance.ID, payload)
-		if lastErr == nil {
-			s.setCallbackStatus(instance.ID, "delivered")
-			return
-		}
-		s.logger.Warn("callback attempt failed", "workflowId", instance.ID, "attempt", attempt+1, "error", lastErr)
-	}
-	s.logger.Error("callback delivery failed after all attempts", "workflowId", instance.ID, "error", lastErr)
-	s.setCallbackStatus(instance.ID, "failed")
-}
-
-func (s *Service) doCallbackAttempt(callbackURL, workflowID string, payload []byte) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, callbackURL, strings.NewReader(string(payload)))
-	if err != nil {
-		return fmt.Errorf("build callback request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Orchestra-Workflow-ID", workflowID)
-	req.Header.Set("X-Orchestra-Event", "workflow.completed")
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("callback request: %w", err)
-	}
-	_, _ = io.Copy(io.Discard, resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("callback returned HTTP %d", resp.StatusCode)
-	}
-	return nil
-}
-
-func (s *Service) setCallbackStatus(workflowID, status string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := s.execDBQuery(ctx,
-		`UPDATE workflow_instances SET callback_status = ? WHERE id = ?`,
-		status, workflowID,
-	); err != nil {
-		s.logger.Error("update callback_status", "workflowId", workflowID, "error", err)
-	}
 }
 
 func buildInitialContext(definitionID string, version int, input map[string]any) json.RawMessage {

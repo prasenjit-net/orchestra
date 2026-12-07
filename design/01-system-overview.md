@@ -123,7 +123,8 @@ authorization remain server-side.
 4. The activity executes outside the claim transaction.
 5. Completion, delay, signal wait, retry, or terminal failure is committed.
 6. A next task is scheduled or the workflow is marked terminal.
-7. Optional completion callback delivery runs asynchronously after commit.
+7. If a callback URL was supplied, the terminal transition also queues a callback in
+   the outbox, and a worker delivers it with retries.
 
 ### External API key request
 

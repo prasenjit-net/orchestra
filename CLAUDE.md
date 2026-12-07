@@ -117,7 +117,7 @@ At runtime, a **workflow instance** moves through steps by executing **tasks** (
 
 **Signals** (`WorkflowSignal`) are delivered externally via `POST /workflows/{id}/signals` or `POST /ext/webhook/{id}/signal`. Tasks in `waiting` status (produced by `wait_signal` activity) are woken when a matching signal arrives.
 
-**Callbacks**: when a workflow is started via `/ext/webhook/{id}/start` with an `X-Callback-URL` header, the engine delivers the final result to that URL via HTTP POST after the run completes (3 retries: 0/5/15/45 s). The URL must match the `webhook.callbackAllowlist` regex patterns in config.
+**Callbacks**: when a workflow is started via `/ext/webhook/{id}/start` with an `X-Callback-URL` header, the terminal transition (completed, failed or canceled) queues a row in the `workflow_callbacks` outbox, and worker nodes deliver it via HTTP POST with retries (attempts at 0/5/15/45 s), surviving restarts. The URL must match the `webhook.callbackAllowlist` regex patterns in config.
 
 **Initial context**: `StartWorkflowWithInput` accepts an `input map[string]any` stored as `context.input.*` so workflow steps can reference it as `{{input.fieldName}}`.
 

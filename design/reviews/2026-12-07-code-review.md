@@ -154,11 +154,12 @@ empty. Failed and cancelled runs never trigger a callback, and `deliverCallback`
 `http.DefaultClient`.
 
 **Fix.**
-- [ ] Add a `workflow_callbacks` outbox row in the same transaction that reaches a terminal state.
-- [ ] Have the worker deliver pending callbacks with backoff and record attempts and the last error.
-- [ ] Decide and document whether `failed` / `canceled` runs send callbacks.
-- [ ] Use a dedicated `http.Client`; re-check the callback allowlist at delivery time.
-- [ ] Test: a callback pending across a service restart is still delivered.
+- [x] Add a `workflow_callbacks` outbox row in the same transaction that reaches a terminal state.
+- [x] Have the worker deliver pending callbacks with backoff and record attempts and the last error.
+- [x] Decide and document whether `failed` / `canceled` runs send callbacks.
+      (Decision: yes, all terminal states send one, distinguished by `X-Orchestra-Event`.)
+- [x] Use a dedicated `http.Client`; re-check the callback allowlist at delivery time.
+- [x] Test: a callback pending across a service restart is still delivered.
 
 ---
 

@@ -105,6 +105,17 @@ time rather than duplicated into the task row.
 Stores workflow ID, signal name, payload JSON, processing status, and timestamps.
 Signals are durable inputs and can be correlated with waiting tasks and history.
 
+### `workflow_callbacks`
+
+Transactional outbox for run callbacks. Each row stores the workflow ID, callback URL,
+event type, the JSON payload fixed at enqueue time, delivery status (`pending`,
+`delivered`, `failed`), attempts and maximum attempts, next attempt time, last error,
+and timestamps. Rows are inserted in the transaction that commits the run's terminal
+state. An index on `(status, next_attempt_at)` supports the delivery scan.
+
+PostgreSQL deployments upgrading from an earlier version must run
+`orchestra schema --create` to add this table; the service refuses to start without it.
+
 ## Resource tables
 
 ### `scripts`

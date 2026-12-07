@@ -87,13 +87,14 @@ Malformed or unknown tool calls are likewise represented in conversation context
 
 ### Callback failure
 
-The run remains terminal because callback delivery happens after completion commit.
-Callback status records success/failure, but there is no durable callback outbox or
-automatic retry queue. Consumers needing guaranteed delivery should poll the result API
-or the application should gain an outbox before relying on callbacks.
+The run stays terminal regardless of callback outcome. Callbacks are queued in the
+`workflow_callbacks` outbox and retried by workers (attempts after 0, 5, 15 and 45 s),
+including across restarts. The run's `callback_status` shows `pending`, `delivered` or
+`failed`; the outbox row keeps the attempt count and last error.
 
-Callbacks are currently emitted only for successfully completed runs. Failure and
-cancellation are observable through polling and authenticated APIs, not callbacks.
+Callbacks are sent for completed, failed and canceled runs. A callback marked `failed`
+is not retried automatically; consumers that must not miss a result should also poll
+the result API.
 
 ### WebSocket interruption
 
@@ -203,7 +204,7 @@ on:
 ## Reliability limitations
 
 - No cross-process live event transport.
-- No durable outbox for callbacks or live events.
+- No durable outbox for live events.
 - No exactly-once external side effects.
 - No per-activity or per-workflow concurrency limits.
 - No first-class metrics, distributed tracing, or alert manager integration.

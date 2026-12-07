@@ -163,11 +163,32 @@ On terminal completion, optional `endOutput` mapping resolves a final public out
 the accumulated context. The engine stores final output, clears the current step, and
 appends `WorkflowCompleted` in the same transaction.
 
-If a callback URL was supplied, callback delivery begins asynchronously after a
-successful completion commit. The callback reports completed status and output.
-Callback status is persisted, but the callback is not part of the workflow completion
-transaction and has no distributed outbox guarantee. Failed and canceled runs do not
-currently trigger callbacks.
+### Callbacks
+
+If a callback URL was supplied, every terminal transition (completed, failed or
+canceled) writes a row to the `workflow_callbacks` outbox in the same transaction that
+commits the terminal state, and sets the run's `callback_status` to `pending`.
+Delivery never blocks or rolls back the run.
+
+Worker nodes deliver due outbox rows on every poll tick and immediately after a
+callback is queued:
+
+- A delivery is claimed by incrementing `attempts` and moving `next_attempt_at` two
+  minutes ahead, so a worker that dies mid-delivery leaves the row due again later.
+- The request is a `POST` with the JSON result (`workflowId`, `definitionId`,
+  `status`, `output`, `context`, `completedAt`, and `error` for failed runs) and the
+  headers `X-Orchestra-Event` (`workflow.completed`, `workflow.failed` or
+  `workflow.canceled`), `X-Orchestra-Workflow-ID`, `X-Orchestra-Delivery-ID` and
+  `X-Orchestra-Delivery-Attempt`.
+- A 2xx response marks the row and the run `delivered`. Any other result, including
+  a redirect (redirects are not followed), schedules a retry after 5 s, 15 s and 45 s.
+  After the fourth failed attempt, the row and the run are marked `failed`.
+- The URL is checked against `webhook.callbackAllowlist` again before each attempt.
+  A rejected URL fails immediately without a request.
+
+Delivery is at least once. Receivers should deduplicate on `X-Orchestra-Delivery-ID`.
+A run that is retried after failing and then reaches another terminal state queues a
+new callback.
 
 ## Retry and failure
 

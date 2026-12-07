@@ -24,6 +24,7 @@ import (
 	"github.com/prasenjit-net/orchestra/internal/logging"
 	"github.com/prasenjit-net/orchestra/internal/server"
 	"github.com/prasenjit-net/orchestra/internal/version"
+	"github.com/prasenjit-net/orchestra/internal/webhooks"
 	"github.com/prasenjit-net/orchestra/internal/workflow"
 )
 
@@ -78,6 +79,13 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 	if workflowService != nil {
 		defer workflowService.Close()
+		// Re-check callback URLs against the allowlist when delivering, so a
+		// tightened allowlist also applies to callbacks already queued.
+		callbackAllowlist, err := webhooks.NewCallbackAllowlist(cfg.Webhook.CallbackAllowlist)
+		if err != nil {
+			return fmt.Errorf("load callback allowlist: %w", err)
+		}
+		workflowService.SetCallbackURLPolicy(callbackAllowlist.Allows)
 	}
 
 	var authService *auth.Service

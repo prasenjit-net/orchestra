@@ -525,9 +525,17 @@ func (s *Service) applyTaskAction(ctx context.Context, taskID int64, action stri
 	if err := s.updateInstanceTx(ctx, tx, instance, snapshotFromInstance(instance), nil); err != nil {
 		return WorkflowTask{}, err
 	}
+	if action == "cancel" {
+		if err := s.enqueueCallbackTx(ctx, tx, instance, now); err != nil {
+			return WorkflowTask{}, err
+		}
+	}
 
 	if err := tx.Commit(); err != nil {
 		return WorkflowTask{}, fmt.Errorf("commit task action transaction: %w", err)
+	}
+	if action == "cancel" && instance.CallbackURL != "" {
+		s.notifyCallbacks()
 	}
 
 	result, err := s.GetTask(ctx, taskID)
@@ -624,6 +632,9 @@ func (s *Service) completeTask(ctx context.Context, task WorkflowTask, definitio
 		if err := s.updateInstanceTx(ctx, tx, instance, snapshotFromInstance(instance), output); err != nil {
 			return err
 		}
+		if err := s.enqueueCallbackTx(ctx, tx, instance, now); err != nil {
+			return err
+		}
 	} else {
 		nextStep := definition.Document.Steps[nextStepIndex]
 		if selectedTransition != nil {
@@ -684,17 +695,7 @@ func (s *Service) completeTask(ctx context.Context, task WorkflowTask, definitio
 			"stepName":  step.Name,
 		})
 		if instance.CallbackURL != "" {
-			callbackURL := instance.CallbackURL
-			workflowID := task.WorkflowID
-			go func() {
-				completed, err := s.GetWorkflow(context.Background(), workflowID)
-				if err != nil {
-					s.logger.Error("callback: fetch completed instance", "workflowId", workflowID, "error", err)
-					return
-				}
-				completed.CallbackURL = callbackURL
-				s.deliverCallback(completed)
-			}()
+			s.notifyCallbacks()
 		}
 	} else {
 		s.emitLiveEvent(liveEventWorkflowUpdated, "workflow", task.WorkflowID, map[string]any{
@@ -943,10 +944,16 @@ func (s *Service) handleTaskFailure(ctx context.Context, task WorkflowTask, step
 		if err := s.updateInstanceTx(ctx, tx, instance, snapshotFromInstance(instance), nil); err != nil {
 			return err
 		}
+		if err := s.enqueueCallbackTx(ctx, tx, instance, now); err != nil {
+			return err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit task failure transaction: %w", err)
+	}
+	if task.Attempts >= task.MaxAttempts && instance.CallbackURL != "" {
+		s.notifyCallbacks()
 	}
 
 	if task.Attempts < task.MaxAttempts {
@@ -1031,9 +1038,15 @@ func (s *Service) failTaskNow(ctx context.Context, task WorkflowTask, cause erro
 	if err := s.updateInstanceTx(ctx, tx, instance, snapshotFromInstance(instance), nil); err != nil {
 		return err
 	}
+	if err := s.enqueueCallbackTx(ctx, tx, instance, now); err != nil {
+		return err
+	}
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit terminal failure transaction: %w", err)
+	}
+	if instance.CallbackURL != "" {
+		s.notifyCallbacks()
 	}
 	s.emitLiveEvent(liveEventTaskFailed, "task", fmt.Sprintf("%d", task.ID), map[string]any{
 		"taskId":     task.ID,

@@ -99,7 +99,8 @@ Workflow engine changes should assert durable rows and observable API behavior f
 - context and end-output mapping;
 - version pinning and published-state checks;
 - task control actions;
-- callback status without coupling completion to delivery.
+- callback outbox delivery, retries, restart survival and allowlist enforcement,
+  without coupling completion to delivery.
 
 Tests should use deterministic clocks or bounded waits where available and avoid sleep as
 the only synchronization mechanism.

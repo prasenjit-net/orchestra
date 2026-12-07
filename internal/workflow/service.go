@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -45,7 +46,14 @@ type Service struct {
 	workerMu       sync.Mutex
 	abortRuns      context.CancelFunc
 	dispatcherDone chan struct{}
+	callbacksDone  chan struct{}
 	runningTasks   sync.WaitGroup
+
+	// Callback outbox delivery (see callbacks.go).
+	callbackWakeCh      chan struct{}
+	callbackClient      *http.Client
+	callbackPolicy      func(callbackURL string) bool
+	callbackRetryDelays []time.Duration
 }
 
 // rebind rewrites ? placeholders to $N for PostgreSQL; identity for SQLite.
@@ -128,6 +136,10 @@ func NewServiceWithDB(cfg config.WorkflowConfig, aiCfg config.AIConfig, logger *
 		workerID:   generateID("worker"),
 		live:       live,
 		wakeCh:     make(chan struct{}, 1),
+
+		callbackWakeCh:      make(chan struct{}, 1),
+		callbackClient:      newCallbackHTTPClient(),
+		callbackRetryDelays: defaultCallbackRetryDelays,
 	}
 
 	for _, activity := range builtInActivities(cfg, svc.logger) {
@@ -143,6 +155,8 @@ func NewServiceWithDB(cfg config.WorkflowConfig, aiCfg config.AIConfig, logger *
 		if err := svc.initSchema(context.Background()); err != nil {
 			return nil, err
 		}
+	} else if err := svc.ensureCallbackOutbox(context.Background()); err != nil {
+		return nil, err
 	}
 
 	return svc, nil
@@ -196,6 +210,12 @@ func (s *Service) Start(ctx context.Context, concurrency int) {
 	s.workerMu.Lock()
 	s.abortRuns = abort
 	s.workerMu.Unlock()
+
+	s.callbacksDone = make(chan struct{})
+	go func() {
+		defer close(s.callbacksDone)
+		s.runCallbackDeliverer(ctx, runCtx)
+	}()
 
 	slots := make(chan struct{}, concurrency)
 	s.dispatcherDone = make(chan struct{})
@@ -257,18 +277,21 @@ func (s *Service) requeueExpired(ctx context.Context) {
 	}
 }
 
-// Shutdown waits for the dispatcher to stop (after the context passed to
-// Start is canceled) and for running tasks to finish. If ctx ends first,
-// running activities are canceled and their tasks are released back to
-// pending so another worker can pick them up without waiting for the lease.
+// Shutdown waits for the dispatcher and callback deliverer to stop (after the
+// context passed to Start is canceled) and for running tasks and callback
+// requests to finish. If ctx ends first, running activities and callback
+// requests are canceled; interrupted tasks are released back to pending so
+// another worker can pick them up without waiting for the lease, and
+// interrupted callbacks are retried later.
 func (s *Service) Shutdown(ctx context.Context) error {
 	if s == nil || s.dispatcherDone == nil {
 		return nil
 	}
-	<-s.dispatcherDone
 
 	drained := make(chan struct{})
 	go func() {
+		<-s.dispatcherDone
+		<-s.callbacksDone
 		s.runningTasks.Wait()
 		close(drained)
 	}()

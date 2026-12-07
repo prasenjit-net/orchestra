@@ -89,11 +89,11 @@ Workers connect directly to the database and integrations. There is no DB-free w
 gRPC gateway, or controller config sync. Remote/untrusted worker environments are not a
 supported security boundary.
 
-### No durable callback outbox
+### Callback operator controls
 
-Completion callbacks are asynchronous best effort after commit. Durable delivery needs
-an outbox table, retry policy, idempotency key, status history, and operator controls.
-Callbacks currently cover successful completion only, not failure or cancellation.
+Callbacks are delivered from a durable outbox with a fixed retry schedule. There is no
+API or UI to inspect outbox rows, re-send a `failed` callback, or configure the retry
+policy.
 
 ## Current security/product limitations
 
@@ -140,7 +140,7 @@ acceptance criteria, for example:
 
 - cross-process event distribution;
 - per-activity and per-workflow concurrency limits;
-- durable external-effect outbox;
+- durable outbox for activity side effects;
 - OIDC/MFA and secret-manager integration;
 - tenant/workflow-scoped user authorization;
 - metrics and tracing;
