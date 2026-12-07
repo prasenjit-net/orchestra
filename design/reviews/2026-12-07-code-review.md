@@ -132,10 +132,10 @@ step blocks every other workflow on the node. Expired leases are also not requeu
 a long step is running.
 
 **Fix.**
-- [ ] Run a bounded pool (semaphore) of `maxConcurrentTasks` workers, each claiming independently.
-- [ ] Run `requeueExpiredTasks` on its own ticker, not only at the start of a pass.
-- [ ] Wait for in-flight tasks during graceful shutdown, up to `server.shutdownTimeout`.
-- [ ] SQLite note: `SetMaxOpenConns(1)` serializes database access. Keep transactions short
+- [x] Run a bounded pool (semaphore) of `maxConcurrentTasks` workers, each claiming independently.
+- [x] Run `requeueExpiredTasks` on its own ticker, not only at the start of a pass.
+- [x] Wait for in-flight tasks during graceful shutdown, up to `server.shutdownTimeout`.
+- [x] SQLite note: `SetMaxOpenConns(1)` serializes database access. Keep transactions short
       and never hold one across `activity.Execute`, which the current code already avoids.
 
 **Depends on:** R-02, R-03 (concurrency makes both races more likely).

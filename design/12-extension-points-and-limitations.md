@@ -71,12 +71,10 @@ browser connected to a controller process. A production-grade enhancement would 
 database-backed notification/outbox or message broker while preserving REST as the
 canonical state source.
 
-### Sequential worker execution
+### Worker pool limits
 
-One workflow service executes tasks sequentially, up to 16 per pass.
-`node.maxConcurrentTasks` is metadata only. A worker-pool design must define lease
-renewal, cancellation, shutdown draining, per-activity limits, and testable backpressure
-before enabling concurrency.
+Each worker process runs up to `node.maxConcurrentTasks` tasks at once. There are no
+per-activity or per-workflow limits, so one workflow can occupy every slot.
 
 ### Claim contention
 
@@ -119,10 +117,6 @@ flag is not an execution kill switch.
 The external router is mounted regardless of this parsed field. Network controls and
 `authenticationMode = required` remain necessary.
 
-### `node.maxConcurrentTasks`
-
-The value is advertised in the node table and UI but does not control a semaphore.
-
 These mismatches should either be implemented fully or removed in a future compatibility
 change. Documentation and UI must not imply enforcement that does not exist.
 
@@ -145,7 +139,7 @@ Potential future capabilities should be tracked in issues/ADRs with explicit sta
 acceptance criteria, for example:
 
 - cross-process event distribution;
-- concurrent worker pool;
+- per-activity and per-workflow concurrency limits;
 - durable external-effect outbox;
 - OIDC/MFA and secret-manager integration;
 - tenant/workflow-scoped user authorization;

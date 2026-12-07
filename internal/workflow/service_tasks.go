@@ -131,44 +131,61 @@ func (s *Service) CancelTask(ctx context.Context, taskID int64) (WorkflowTask, e
 // expired and another claim took over. The late result must be discarded.
 var errTaskOwnershipLost = errors.New("task is no longer owned by this worker")
 
+// RunOnce claims and runs at most one due task on the calling goroutine.
+// It reports whether a task was claimed. The worker pool started by Start
+// uses the same execution path; RunOnce is mainly for tests and tooling.
 func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 	task, claimed, err := s.claimNextTask(ctx)
 	if err != nil || !claimed {
 		return claimed, err
 	}
-
-	if err := s.executeClaimedTask(ctx, task); err != nil {
-		if errors.Is(err, errTaskOwnershipLost) {
-			s.logger.Info("discarding result of task that is no longer owned by this worker",
-				"taskId", task.ID, "workflowId", task.WorkflowID, "stepName", task.StepName)
-			return true, nil
-		}
-		return true, err
-	}
-	return true, nil
+	return true, s.processClaimedTask(ctx, task)
 }
 
-func (s *Service) executeClaimedTask(ctx context.Context, task WorkflowTask) error {
-	instance, err := s.GetWorkflow(ctx, task.WorkflowID)
-	if err != nil {
-		return s.failTaskNow(ctx, task, err)
+// runClaimedTask is the worker-pool entry point for a claimed task.
+func (s *Service) runClaimedTask(ctx context.Context, task WorkflowTask) {
+	if err := s.processClaimedTask(ctx, task); err != nil {
+		s.logger.Error("process workflow task", "taskId", task.ID, "workflowId", task.WorkflowID, "error", err)
 	}
-	details, err := s.GetDefinitionVersion(ctx, instance.DefinitionID, instance.DefinitionVersion)
+}
+
+func (s *Service) processClaimedTask(ctx context.Context, task WorkflowTask) error {
+	err := s.executeClaimedTask(ctx, task)
+	if errors.Is(err, errTaskOwnershipLost) {
+		s.logger.Info("discarding result of task that is no longer owned by this worker",
+			"taskId", task.ID, "workflowId", task.WorkflowID, "stepName", task.StepName)
+		return nil
+	}
+	return err
+}
+
+// executeClaimedTask runs the activity for a claimed task and records the
+// outcome. ctx bounds the activity itself: canceling it (forced shutdown)
+// interrupts the activity and releases the task back to pending. Database
+// reads and result writes use a context that ignores that cancellation, so
+// an interrupted run is never recorded as a step failure.
+func (s *Service) executeClaimedTask(ctx context.Context, task WorkflowTask) error {
+	writeCtx := context.WithoutCancel(ctx)
+	instance, err := s.GetWorkflow(writeCtx, task.WorkflowID)
 	if err != nil {
-		return s.failTaskNow(ctx, task, err)
+		return s.failTaskNow(writeCtx, task, err)
+	}
+	details, err := s.GetDefinitionVersion(writeCtx, instance.DefinitionID, instance.DefinitionVersion)
+	if err != nil {
+		return s.failTaskNow(writeCtx, task, err)
 	}
 	if task.StepIndex < 0 || task.StepIndex >= len(details.Document.Steps) {
-		return s.failTaskNow(ctx, task, fmt.Errorf("step index %d out of range", task.StepIndex))
+		return s.failTaskNow(writeCtx, task, fmt.Errorf("step index %d out of range", task.StepIndex))
 	}
 
 	step := details.Document.Steps[task.StepIndex]
 	activity := s.activities[step.Activity]
 	if activity == nil {
-		return s.failTaskNow(ctx, task, fmt.Errorf("activity %q is not registered", step.Activity))
+		return s.failTaskNow(writeCtx, task, fmt.Errorf("activity %q is not registered", step.Activity))
 	}
 	resolvedInput, err := resolveStepInput(step.Input, instance.Context)
 	if err != nil {
-		return s.failTaskNow(ctx, task, err)
+		return s.failTaskNow(writeCtx, task, err)
 	}
 	step.Input = resolvedInput
 	signalSnapshot := signalSnapshotForStep(step, instance.Context)
@@ -188,17 +205,86 @@ func (s *Service) executeClaimedTask(ctx context.Context, task WorkflowTask) err
 	}
 
 	if execErr != nil {
-		return s.handleTaskFailure(ctx, task, step, execErr)
+		if ctx.Err() != nil {
+			return s.releaseInterruptedTask(writeCtx, task, step)
+		}
+		return s.handleTaskFailure(writeCtx, task, step, execErr)
 	}
 
 	if output.DelayUntil != nil {
-		return s.delayTask(ctx, task, step, *output.DelayUntil, output.State)
+		return s.delayTask(writeCtx, task, step, *output.DelayUntil, output.State)
 	}
 	if output.WaitForSignal != nil {
-		return s.waitTaskForSignal(ctx, task, step, *output.WaitForSignal)
+		return s.waitTaskForSignal(writeCtx, task, step, *output.WaitForSignal)
 	}
 
-	return s.completeTask(ctx, task, details, step, output.Output, output.ContextUpdates)
+	return s.completeTask(writeCtx, task, details, step, output.Output, output.ContextUpdates)
+}
+
+// releaseInterruptedTask returns a task whose activity was interrupted by a
+// forced worker shutdown to pending, without consuming a retry attempt, so
+// another worker can run it immediately instead of waiting for the lease.
+func (s *Service) releaseInterruptedTask(ctx context.Context, task WorkflowTask, step StepDefinition) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin task release transaction: %w", err)
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC()
+	if err := s.fenceTaskTx(ctx, tx, task, now); err != nil {
+		return err
+	}
+
+	instance, err := s.getWorkflowTx(ctx, tx, task.WorkflowID)
+	if err != nil {
+		return err
+	}
+	sequence, err := s.appendEventTx(ctx, tx, instance.ID, instance.LastEventSequence, "ActivityInterrupted", map[string]any{
+		"taskId":    task.ID,
+		"stepIndex": task.StepIndex,
+		"stepName":  step.Name,
+		"activity":  step.Activity,
+		"reason":    "worker shutdown",
+	})
+	if err != nil {
+		return err
+	}
+
+	attempts := task.Attempts
+	if attempts > 0 {
+		attempts--
+	}
+	if _, err := s.execTxQuery(ctx, tx, `
+		UPDATE workflow_tasks
+		SET status = ?, attempts = ?, run_at = ?, lease_owner = '', lease_expires_at = NULL, updated_at = ?
+		WHERE id = ?
+	`, StatusPending, attempts, formatTime(now), formatTime(now), task.ID); err != nil {
+		return fmt.Errorf("release interrupted workflow task: %w", err)
+	}
+
+	instance.LastEventSequence = sequence
+	instance.NextRunAt = &now
+	instance.UpdatedAt = now
+	if err := s.updateInstanceTx(ctx, tx, instance, snapshotFromInstance(instance), nil); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit task release transaction: %w", err)
+	}
+
+	s.logger.Warn("released task interrupted by worker shutdown", "taskId", task.ID, "workflowId", task.WorkflowID)
+	s.emitLiveEvent("task.updated", "task", fmt.Sprintf("%d", task.ID), map[string]any{
+		"taskId":     task.ID,
+		"workflowId": task.WorkflowID,
+		"status":     StatusPending,
+	})
+	s.emitOperationEvent(task.WorkflowID, "ActivityInterrupted", map[string]any{
+		"taskId":    task.ID,
+		"stepIndex": task.StepIndex,
+		"stepName":  step.Name,
+		"activity":  step.Activity,
+	})
+	return nil
 }
 
 // beginOwnedTaskTx starts a transaction for recording a claimed task's result

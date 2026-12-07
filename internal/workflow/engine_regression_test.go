@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -351,5 +352,186 @@ func TestLeaseLossCancelsRunningActivity(t *testing.T) {
 	tasks := tasksForRun(t, service, run.ID)
 	if len(tasks) != 1 || tasks[0].Status != StatusRunning || tasks[0].LeaseOwner != "other-node" || tasks[0].LastError != "" {
 		t.Fatalf("expected the new owner's claim to be untouched, got %+v", tasks)
+	}
+}
+
+// funcActivity adapts a function to the Activity interface for tests that run
+// on the worker pool, where executions happen on several goroutines.
+type funcActivity struct {
+	name string
+	fn   func(ctx context.Context, req ActivityExecutionRequest) (ActivityResult, error)
+}
+
+func (a funcActivity) Descriptor() ActivityDescriptor { return ActivityDescriptor{Name: a.name} }
+
+func (a funcActivity) Execute(ctx context.Context, req ActivityExecutionRequest) (ActivityResult, error) {
+	return a.fn(ctx, req)
+}
+
+func waitForCondition(t *testing.T, timeout time.Duration, what string, condition func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if condition() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out after %s waiting for %s", timeout, what)
+}
+
+func newPoolTestService(t *testing.T) *Service {
+	t.Helper()
+	return newRegressionTestServiceWith(t, func(cfg *config.WorkflowConfig) {
+		cfg.PollInterval = 20 * time.Millisecond
+	})
+}
+
+func startSingleStepRuns(t *testing.T, service *Service, activity string, count int) []string {
+	t.Helper()
+	ctx := context.Background()
+	definition, err := service.CreateDefinition(ctx, CreateDefinitionInput{
+		Name:  "Single step",
+		Steps: []StepDefinition{{Name: "work", Activity: activity}},
+	})
+	if err != nil {
+		t.Fatalf("CreateDefinition returned error: %v", err)
+	}
+	ids := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		run, err := service.StartWorkflow(ctx, definition.ID)
+		if err != nil {
+			t.Fatalf("StartWorkflow returned error: %v", err)
+		}
+		ids = append(ids, run.ID)
+	}
+	return ids
+}
+
+func runStatus(t *testing.T, service *Service, workflowID string) string {
+	t.Helper()
+	instance, err := service.GetWorkflow(context.Background(), workflowID)
+	if err != nil {
+		t.Fatalf("GetWorkflow returned error: %v", err)
+	}
+	return instance.Status
+}
+
+// R-04: the worker pool runs up to the configured number of tasks at once,
+// and never more.
+func TestWorkerPoolRunsTasksConcurrentlyUpToLimit(t *testing.T) {
+	const limit = 3
+	service := newPoolTestService(t)
+	var inFlight, peak atomic.Int32
+	release := make(chan struct{})
+	service.activities["held"] = funcActivity{name: "held", fn: func(ctx context.Context, _ ActivityExecutionRequest) (ActivityResult, error) {
+		current := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			observed := peak.Load()
+			if current <= observed || peak.CompareAndSwap(observed, current) {
+				break
+			}
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return ActivityResult{}, ctx.Err()
+		}
+		return ActivityResult{Output: json.RawMessage(`{}`)}, nil
+	}}
+	runIDs := startSingleStepRuns(t, service, "held", limit+2)
+
+	ctx, stop := context.WithCancel(context.Background())
+	service.Start(ctx, limit)
+	t.Cleanup(func() {
+		stop()
+		_ = service.Shutdown(context.Background())
+	})
+
+	waitForCondition(t, 2*time.Second, "the pool to fill", func() bool { return inFlight.Load() == limit })
+	time.Sleep(100 * time.Millisecond) // give an over-eager dispatcher time to exceed the limit
+	if got := peak.Load(); got != limit {
+		t.Fatalf("expected at most %d concurrent tasks, observed %d", limit, got)
+	}
+	close(release)
+
+	waitForCondition(t, 3*time.Second, "all runs to complete", func() bool {
+		for _, id := range runIDs {
+			if runStatus(t, service, id) != StatusCompleted {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// R-04: Shutdown stops new claims and waits for running tasks to finish.
+func TestShutdownWaitsForRunningTasks(t *testing.T) {
+	service := newPoolTestService(t)
+	started := make(chan struct{}, 1)
+	service.activities["slow"] = funcActivity{name: "slow", fn: func(ctx context.Context, _ ActivityExecutionRequest) (ActivityResult, error) {
+		started <- struct{}{}
+		select {
+		case <-time.After(200 * time.Millisecond):
+		case <-ctx.Done():
+			return ActivityResult{}, ctx.Err()
+		}
+		return ActivityResult{Output: json.RawMessage(`{}`)}, nil
+	}}
+	runIDs := startSingleStepRuns(t, service, "slow", 1)
+
+	ctx, stop := context.WithCancel(context.Background())
+	service.Start(ctx, 2)
+	<-started
+	stop()
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := service.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown returned error: %v", err)
+	}
+	if status := runStatus(t, service, runIDs[0]); status != StatusCompleted {
+		t.Fatalf("expected the running task to finish during shutdown, got %q", status)
+	}
+}
+
+// R-04: a task still running at the shutdown deadline is interrupted and
+// released back to pending without consuming an attempt or failing the run.
+func TestShutdownDeadlineReleasesRunningTask(t *testing.T) {
+	service := newPoolTestService(t)
+	started := make(chan struct{}, 1)
+	service.activities["stuck"] = funcActivity{name: "stuck", fn: func(ctx context.Context, _ ActivityExecutionRequest) (ActivityResult, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return ActivityResult{}, ctx.Err()
+	}}
+	runIDs := startSingleStepRuns(t, service, "stuck", 1)
+
+	ctx, stop := context.WithCancel(context.Background())
+	service.Start(ctx, 1)
+	<-started
+	stop()
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := service.Shutdown(shutdownCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected Shutdown to report the deadline, got %v", err)
+	}
+
+	if status := runStatus(t, service, runIDs[0]); status != StatusRunning {
+		t.Fatalf("expected the run to stay %q, got %q", StatusRunning, status)
+	}
+	tasks := tasksForRun(t, service, runIDs[0])
+	if len(tasks) != 1 || tasks[0].Status != StatusPending || tasks[0].Attempts != 0 || tasks[0].LeaseOwner != "" {
+		t.Fatalf("expected the task to be released to pending with no attempt used, got %+v", tasks)
+	}
+	history, err := service.GetWorkflowHistory(context.Background(), runIDs[0], WorkflowHistoryInput{})
+	if err != nil {
+		t.Fatalf("GetWorkflowHistory returned error: %v", err)
+	}
+	last := history.Events[len(history.Events)-1]
+	if last.EventType != "ActivityInterrupted" {
+		t.Fatalf("expected the last event to be ActivityInterrupted, got %q", last.EventType)
 	}
 }

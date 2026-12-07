@@ -63,25 +63,30 @@ share one live bus with the WebSocket handler.
 
 ## Worker loop
 
-`workflow.Service.Start` starts one goroutine with a poll ticker and a buffered wake
-channel. Each pass:
+`workflow.Service.Start(ctx, node.maxConcurrentTasks)` starts one dispatcher goroutine
+with a poll ticker and a buffered wake channel. The dispatcher:
 
-1. Requeues running tasks whose lease has expired.
-2. Calls `RunOnce` up to 16 times.
-3. Stops the pass as soon as no runnable task is found or an error occurs.
+1. Requeues running tasks whose lease has expired, on every poll tick.
+2. Claims due tasks one at a time while a slot is free, up to `node.maxConcurrentTasks`
+   (minimum 1), and runs each claimed task on its own goroutine.
+3. Stops claiming as soon as no runnable task is found, the slots are full, or an error
+   occurs.
 
-Newly scheduled work sends a non-blocking wake signal so execution need not wait for
-the next poll interval. Duplicate wake signals are intentionally coalesced.
+A finished task frees its slot and wakes the dispatcher. Newly scheduled work also sends
+a non-blocking wake signal, so execution need not wait for the next poll interval.
+Duplicate wake signals are intentionally coalesced.
 
-### Current concurrency behavior
+### Concurrency behavior
 
-Task execution inside one service is sequential. `node.maxConcurrentTasks` is recorded
-as node metadata but is not currently used to create a worker pool. Multiple worker
-processes can execute concurrently, but the claim algorithm does not use PostgreSQL
-`FOR UPDATE SKIP LOCKED`; it relies on a conditional update to let only one contender
-claim a selected pending task.
+Each worker process runs up to `node.maxConcurrentTasks` activities at once. While an
+activity runs, its lease is renewed (see `03-workflow-engine.md`). Claims are made
+serially by the dispatcher, so goroutines in one process never contend for the same row.
+Multiple worker processes can execute concurrently, but the claim algorithm does not use
+PostgreSQL `FOR UPDATE SKIP LOCKED`; it relies on a conditional update to let only one
+contender claim a selected task.
 
-This is an important current limitation, not a promised concurrency control.
+With SQLite, the single database connection serializes claims, renewals and result
+writes, but activities themselves run in parallel. There are no per-activity limits.
 
 ## Node identity and health
 
@@ -128,9 +133,13 @@ HTTP servers receive graceful shutdown with `server.shutdownTimeout`. The node r
 removed through deferred cleanup, owned resources are closed, and a restart request
 re-executes the current binary.
 
-Activities already running receive cancellation through the worker context. External
-systems may still have accepted a request before cancellation; recovery therefore uses
-leases and idempotency rather than assuming cancellation reverses side effects.
+Canceling the worker context stops new claims, but running activities are not
+canceled. Shutdown waits for them until `server.shutdownTimeout`. Activities still
+running at the deadline are canceled, and their tasks are returned to `pending` without
+using an attempt, with an `ActivityInterrupted` event, so another worker can run them
+without waiting for the lease. External systems may still have accepted a request
+before cancellation; recovery therefore uses leases and idempotency rather than
+assuming cancellation reverses side effects.
 
 ## Multi-node topology
 

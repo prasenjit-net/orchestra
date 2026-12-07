@@ -125,14 +125,14 @@ Important controls and limits:
 | Script source/output/steps | Configurable, defaults 16 KiB/256 KiB/25,000 |
 | API request timeout | 30 seconds at `/api` router |
 | AI HTTP request | Provider client timeout |
-| Tasks per worker pass | 16 sequential attempts |
+| Concurrent tasks per worker process | `node.maxConcurrentTasks` (default 4) |
 | SQLite connections | 1 |
 | PostgreSQL pool | 25 open, 5 idle per process |
 
 Increasing worker process count increases PostgreSQL connections and claim contention.
-`node.maxConcurrentTasks` is currently informational and should not be used for capacity
-calculation. Effective throughput is one activity at a time per worker process, bounded
-by downstream latency and poll scheduling.
+Each worker process runs up to `node.maxConcurrentTasks` activities at once. Raise it for
+I/O-bound workloads such as AI and HTTP steps. With SQLite, database work stays
+serialized on one connection, so very short activities gain little from a higher value.
 
 ## Maintenance jobs
 

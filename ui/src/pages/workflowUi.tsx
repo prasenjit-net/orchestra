@@ -68,6 +68,7 @@ export const queueEventTypes = new Set([
   'ActivityWaiting',
   'ActivityWaitingForSignal',
   'ActivityRetryScheduled',
+  'ActivityInterrupted',
   'TaskRetried',
   'TaskRequeued',
   'TaskPaused',

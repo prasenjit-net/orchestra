@@ -129,7 +129,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	// Start task poller on worker nodes.
 	if isWorker && workflowService != nil {
-		workflowService.Start(workerCtx)
+		workflowService.Start(workerCtx, cfg.Node.MaxConcurrentTasks)
 	}
 
 	restartCh := make(chan struct{}, 1)
@@ -222,6 +222,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 	if healthServer != nil {
 		_ = healthServer.Shutdown(shutdownCtx)
+	}
+	// Let running tasks finish; tasks still running at the deadline are
+	// interrupted and released back to pending for another worker.
+	if err := workflowService.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("workflow tasks did not finish before shutdown deadline", "error", err)
 	}
 
 	if restart {

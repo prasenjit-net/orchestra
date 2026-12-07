@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prasenjit-net/orchestra/internal/config"
@@ -31,6 +32,12 @@ type Service struct {
 	live       *livebus.Bus
 	wakeCh     chan struct{}
 	ownsDB     bool
+
+	// Worker pool state, set by Start and used by Shutdown.
+	workerMu       sync.Mutex
+	abortRuns      context.CancelFunc
+	dispatcherDone chan struct{}
+	runningTasks   sync.WaitGroup
 }
 
 // rebind rewrites ? placeholders to $N for PostgreSQL; identity for SQLite.
@@ -164,44 +171,115 @@ func (s *Service) emitOperationEvent(workflowID, eventType string, payload any) 
 	})
 }
 
-func (s *Service) Start(ctx context.Context) {
+// Start launches the task dispatcher. It claims due tasks one at a time and
+// runs up to concurrency of them in parallel (values below 1 mean 1).
+//
+// Canceling ctx stops new claims. Tasks already running keep going; call
+// Shutdown to wait for them and to abort any that outlive its deadline.
+func (s *Service) Start(ctx context.Context, concurrency int) {
 	if s == nil {
 		return
 	}
+	if concurrency < 1 {
+		concurrency = 1
+	}
 
+	runCtx, abort := context.WithCancel(context.WithoutCancel(ctx))
+	s.workerMu.Lock()
+	s.abortRuns = abort
+	s.workerMu.Unlock()
+
+	slots := make(chan struct{}, concurrency)
+	s.dispatcherDone = make(chan struct{})
 	go func() {
+		defer close(s.dispatcherDone)
 		ticker := time.NewTicker(s.cfg.PollInterval)
 		defer ticker.Stop()
 
-		s.runWorkerPass(ctx)
+		s.requeueExpired(ctx)
+		s.dispatch(ctx, runCtx, slots)
 
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-s.wakeCh:
-				s.runWorkerPass(ctx)
+				s.dispatch(ctx, runCtx, slots)
 			case <-ticker.C:
-				s.runWorkerPass(ctx)
+				s.requeueExpired(ctx)
+				s.dispatch(ctx, runCtx, slots)
 			}
 		}
 	}()
 }
 
-func (s *Service) runWorkerPass(ctx context.Context) {
-	if err := s.requeueExpiredTasks(ctx); err != nil {
+// dispatch claims due tasks while there is a free slot and runs each claimed
+// task on its own goroutine. Finished tasks free their slot and wake the
+// dispatcher so the next due task is picked up immediately.
+func (s *Service) dispatch(ctx, runCtx context.Context, slots chan struct{}) {
+	for ctx.Err() == nil {
+		select {
+		case slots <- struct{}{}:
+		default:
+			return
+		}
+		task, claimed, err := s.claimNextTask(ctx)
+		if err != nil || !claimed {
+			<-slots
+			if err != nil && ctx.Err() == nil {
+				s.logger.Error("claim workflow task", "error", err)
+			}
+			return
+		}
+		s.runningTasks.Add(1)
+		go func() {
+			defer func() {
+				<-slots
+				s.runningTasks.Done()
+				s.notifyWorker()
+			}()
+			s.runClaimedTask(runCtx, task)
+		}()
+	}
+}
+
+func (s *Service) requeueExpired(ctx context.Context) {
+	if err := s.requeueExpiredTasks(ctx); err != nil && ctx.Err() == nil {
 		s.logger.Error("requeue expired tasks", "error", err)
 	}
-	for range 16 {
-		processed, err := s.RunOnce(ctx)
-		if err != nil {
-			s.logger.Error("process workflow task", "error", err)
-			return
-		}
-		if !processed {
-			return
-		}
+}
+
+// Shutdown waits for the dispatcher to stop (after the context passed to
+// Start is canceled) and for running tasks to finish. If ctx ends first,
+// running activities are canceled and their tasks are released back to
+// pending so another worker can pick them up without waiting for the lease.
+func (s *Service) Shutdown(ctx context.Context) error {
+	if s == nil || s.dispatcherDone == nil {
+		return nil
 	}
+	<-s.dispatcherDone
+
+	drained := make(chan struct{})
+	go func() {
+		s.runningTasks.Wait()
+		close(drained)
+	}()
+
+	select {
+	case <-drained:
+		return nil
+	case <-ctx.Done():
+	}
+
+	s.workerMu.Lock()
+	abort := s.abortRuns
+	s.workerMu.Unlock()
+	if abort != nil {
+		abort()
+	}
+	s.logger.Warn("shutdown deadline reached; canceled running tasks")
+	<-drained
+	return ctx.Err()
 }
 
 func (s *Service) ListActivities() []ActivityDescriptor {
