@@ -293,7 +293,7 @@ func (s *Service) recordCallbackResult(ctx context.Context, delivery callbackDel
 			"attempt", delivery.Attempts, "nextAttemptAt", formatTime(nextAttemptAt), "error", lastError)
 	}
 	if status != CallbackStatusPending {
-		s.emitLiveEvent("workflow.updated", "workflow", delivery.WorkflowID, map[string]any{
+		s.emitLiveEvent(liveEventWorkflowUpdated, "workflow", delivery.WorkflowID, map[string]any{
 			"workflowId":     delivery.WorkflowID,
 			"callbackStatus": status,
 		})
