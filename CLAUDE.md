@@ -34,7 +34,7 @@ ORCHESTRA_TEST_POSTGRES_URL='postgres://orchestra@127.0.0.1:55432/orchestra_test
   go test -run '^TestPostgres' ./internal/workflow/ ./internal/liverelay/
 
 # UI unit tests (Vitest), lint and type check
-make test-ui
+npm test --prefix ui
 make lint-ui
 cd ui && npm run build  # tsc -b + vite build
 
@@ -151,8 +151,8 @@ React SPA in `ui/src/` (Vite, TypeScript, Tailwind, `@xyflow/react`, TanStack Qu
 A shared WebSocket to `/api/ws` invalidates queries on live events.
 
 - The workflow designer is split into `pages/WorkflowDesignerPage.tsx` (canvas and page),
-  `pages/workflowDesignerGraph.ts` (document ↔ graph compilation), `pages/workflowDesignerModel.ts`
-  (types and helpers) and `components/designer/` (canvas elements and modals).
+  `pages/workflowDesignerModel.ts` (types, document ↔ graph compilation, change classification
+  and helpers) and `components/designer/` (canvas elements and modals).
 - The JSON schema editor keeps its model in `pages/jsonSchemaEditorModel.ts`.
 - Pure logic has Vitest tests next to it (`*.test.ts`).
 
