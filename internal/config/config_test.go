@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +15,6 @@ func TestLoadFromViper(t *testing.T) {
 	v.Set("server.port", 9090)
 	v.Set("server.readTimeout", "30s")
 	v.Set("workflow.databasePath", "data/test-workflows.db")
-	v.Set("workflow.scriptEnabled", true)
 	v.Set("workflow.scriptTimeout", "500ms")
 
 	cfg, err := Load(v)
@@ -33,10 +33,25 @@ func TestLoadFromViper(t *testing.T) {
 	if cfg.Workflow.DatabasePath != "data/test-workflows.db" {
 		t.Fatalf("expected workflow database path override, got %q", cfg.Workflow.DatabasePath)
 	}
-	if !cfg.Workflow.ScriptEnabled {
-		t.Fatal("expected script activity flag override to load")
-	}
 	if cfg.Workflow.ScriptTimeout != 500*time.Millisecond {
 		t.Fatalf("expected script timeout override, got %s", cfg.Workflow.ScriptTimeout)
+	}
+}
+
+// R-11: workflow.scriptEnabled was removed. Existing config files that still
+// set it, including the old `make init` template's "false", must keep loading.
+func TestLoadIgnoresRemovedScriptEnabledKey(t *testing.T) {
+	v := viper.New()
+	SetDefaults(v)
+	v.SetConfigType("toml")
+	if err := v.ReadConfig(strings.NewReader("[workflow]\nscriptEnabled = false\nscriptTimeout = \"750ms\"\n")); err != nil {
+		t.Fatalf("ReadConfig returned error: %v", err)
+	}
+	cfg, err := Load(v)
+	if err != nil {
+		t.Fatalf("Load returned error for a config with the removed key: %v", err)
+	}
+	if cfg.Workflow.ScriptTimeout != 750*time.Millisecond {
+		t.Fatalf("expected the rest of the workflow section to load, got scriptTimeout %s", cfg.Workflow.ScriptTimeout)
 	}
 }

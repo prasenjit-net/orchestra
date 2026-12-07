@@ -272,8 +272,9 @@ gates a duplicate registration on `ScriptEnabled`.
 **Problem.** The flag is documented as "disabled by default", but saved scripts always run.
 
 **Fix.**
-- [ ] Either honor the flag (reject `script` steps at validation and execution when disabled)
+- [x] Either honor the flag (reject `script` steps at validation and execution when disabled)
       or remove the flag and update the docs and `example.config.toml`.
+      (Decision: removed. Scripts stay always available; old config keys are ignored.)
 
 ---
 

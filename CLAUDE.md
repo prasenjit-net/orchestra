@@ -122,7 +122,7 @@ At runtime, a **workflow instance** moves through steps by executing **tasks** (
 
 **Initial context**: `StartWorkflowWithInput` accepts an `input map[string]any` stored as `context.input.*` so workflow steps can reference it as `{{input.fieldName}}`.
 
-**Activities** implement the `Activity` interface (`Descriptor() + Execute()`). Built-ins live in `activities.go` and `catalog_activities.go`. The `script` activity runs sandboxed Starlark (`go.starlark.net`); it is disabled by default (`workflow.scriptEnabled: false`).
+**Activities** implement the `Activity` interface (`Descriptor() + Execute()`). Built-ins live in `activities.go` and `catalog_activities.go`. The `script` activity runs sandboxed Starlark (`go.starlark.net`) with no filesystem, network or process access, bounded by the `workflow.script*` limits; it is always available.
 
 **AI enhancement**: `Service.EnhancePrompt(ctx, draft)` in `ai_enhance.go` calls GPT-4o with a meta system prompt to rewrite an agent system prompt draft. Requires `workflow.openaiAPIKey`.
 
@@ -163,7 +163,6 @@ devProxyURL = "http://localhost:5173"   # used when --dev flag is passed
 
 [workflow]
 databasePath  = "data/workflows.db"
-scriptEnabled = false                   # enable to use the starlark script activity
 openaiAPIKey  = ""                      # or set APP_WORKFLOW_OPENAI_API_KEY
 
 [webhook]

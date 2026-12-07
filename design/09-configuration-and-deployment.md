@@ -156,7 +156,6 @@ routes must be present there. There is no controller-to-worker secret synchroniz
 
 ## Configuration caveats
 
-- `workflow.scriptEnabled` does not currently disable the DB-backed script activity.
 - `webhook.enabled` is parsed but the external router is currently mounted regardless;
   use required authentication and network policy rather than relying on this flag.
 - `webhook.authenticationMode = audit` permits anonymous external operations and is only

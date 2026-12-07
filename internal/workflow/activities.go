@@ -75,9 +75,6 @@ func builtInActivities(cfg config.WorkflowConfig, logger *slog.Logger) []Activit
 		logActivity{logger: logger},
 		failActivity{},
 	}
-	if cfg.ScriptEnabled {
-		activities = append(activities, newScriptActivity(cfg, nil))
-	}
 	return activities
 }
 

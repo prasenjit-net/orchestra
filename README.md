@@ -115,7 +115,6 @@ devProxyURL = "http://localhost:5173"   # only used with --dev flag
 databasePath           = "data/workflows.db"
 pollInterval           = "1s"
 leaseDuration          = "30s"
-scriptEnabled          = false          # set true to enable Starlark scripts
 scriptTimeout          = "250ms"
 scriptMaxSourceBytes   = 16384
 # openaiAPIKey = ""                     # or use APP_WORKFLOW_OPENAI_API_KEY
@@ -160,7 +159,6 @@ APP_WORKFLOW_DATABASE_PATH=/data/workflows.db
 APP_WORKFLOW_OPENAI_API_KEY=sk-...
 APP_WORKFLOW_CLAUDE_API_KEY=sk-ant-...
 APP_WORKFLOW_COPILOT_OAUTH_TOKEN=gho_...
-APP_WORKFLOW_SCRIPT_ENABLED=true
 APP_AUTH_INITIAL_ADMIN_PASSWORD_FILE=/run/secrets/orchestra_admin_password
 APP_WEBHOOK_AUTHENTICATION_MODE=required
 ```
@@ -275,7 +273,7 @@ React SPA (`ui/src/`) built with Vite + TypeScript + Tailwind CSS + `@xyflow/rea
 
 ### Script (`script`)
 
-Runs sandboxed **Starlark** code. Enable with `workflow.scriptEnabled = true`.
+Runs sandboxed **Starlark** code (no filesystem, network or process access). Execution is bounded by `workflow.scriptTimeout`, `scriptMaxSourceBytes`, `scriptMaxOutputBytes` and `scriptMaxExecutionSteps`.
 
 ```json
 {
@@ -449,7 +447,6 @@ Base path: `/api`
 
 - `ui/dist` must exist before `go build` — `make build-ui` populates it; `make build` does both in order
 - Use `--dev` flag to proxy the UI through Vite for hot reload: `go run . serve --dev`
-- Starlark scripts are disabled by default; set `workflow.scriptEnabled = true` in config
 - The workflow database is auto-migrated on start — safe to run against an existing database
 - Run a single Go test: `go test ./internal/workflow/... -run TestFunctionName`
 - The WebSocket endpoint at `/api/ws` streams all live events; open the browser console on any page to see them arrive

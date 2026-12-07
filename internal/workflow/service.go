@@ -159,8 +159,9 @@ func NewServiceWithDB(cfg config.WorkflowConfig, aiCfg config.AIConfig, logger *
 	for _, activity := range builtInActivities(cfg, svc.logger) {
 		svc.activities[activity.Descriptor().Name] = activity
 	}
-	// Always register script activity with DB-backed lookup so saved scripts work
-	// regardless of the scriptEnabled config flag.
+	// The script activity runs sandboxed Starlark (no filesystem, network or
+	// process access; bounded by workflow.script* limits) and resolves saved
+	// scripts from the database.
 	svc.activities["script"] = newScriptActivity(cfg, svc.lookupScriptSource)
 	svc.activities["agent"] = newAgentActivity(svc.ai, svc.lookupAgent, svc.GetAgentMCPServers, egressTransport)
 

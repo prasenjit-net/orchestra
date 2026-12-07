@@ -66,7 +66,6 @@ databasePath            = "data/workflows.db"    # used when databaseDriver = "s
 # The --create flag is idempotent (ADD COLUMN IF NOT EXISTS) and safe to re-run.
 pollInterval            = "1s"
 leaseDuration           = "30s"
-scriptEnabled           = false
 scriptTimeout           = "250ms"
 scriptMaxSourceBytes    = 16384
 scriptMaxOutputBytes    = 262144

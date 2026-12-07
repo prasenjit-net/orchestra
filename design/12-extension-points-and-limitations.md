@@ -101,11 +101,6 @@ policy.
 
 ## Configuration mismatches requiring care
 
-### `workflow.scriptEnabled`
-
-The DB-backed script activity is registered unconditionally. Until code changes, this
-flag is not an execution kill switch.
-
 ### `webhook.enabled`
 
 The external router is mounted regardless of this parsed field. Network controls and
