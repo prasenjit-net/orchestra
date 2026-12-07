@@ -33,7 +33,7 @@ reference, and update any affected design document in the same change.
 | R-06 | PostgreSQL event-sequence race | Medium | Verified | Fixed (#17) |
 | R-07 | WebSocket dropped every 30 s by API timeout middleware | Medium | Verified | Fixed (#18) |
 | R-08 | Slow AI endpoints exceed server `WriteTimeout` | Medium | Verified | Fixed (#19) |
-| R-09 | Live events do not cross nodes; UI shows stale data | Medium | Verified | Open |
+| R-09 | Live events do not cross nodes; UI shows stale data | Medium | Verified | Fixed (#20) |
 | R-10 | `http-request` activity allows requests to internal networks | Medium | Code reading | Open |
 | R-11 | `workflow.scriptEnabled` has no effect | Low | Code reading | Open |
 | R-12 | Timestamps stored as non-sortable text | Low | Code reading | Open |
@@ -225,7 +225,7 @@ connection reset.
 
 ### R-09 — Live events do not cross nodes; UI shows stale data
 
-- [ ] **R-09** · Medium · Code reading
+- [x] **R-09** · Medium · Fixed in #20 · Verified
 
 **Where:** `internal/livebus/bus.go` (in-process only);
 `ui/src/live/WorkflowLiveProvider.tsx` (5-minute `staleTime` while connected).
