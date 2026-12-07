@@ -30,7 +30,7 @@ reference, and update any affected design document in the same change.
 | R-03 | Leases are never renewed; long steps can run twice | High | Code reading | Fixed (#13) |
 | R-04 | `node.maxConcurrentTasks` is ignored; worker is serial | High | Code reading | Fixed (#14) |
 | R-05 | Callback delivery is not durable | Medium | Code reading | Fixed (#15) |
-| R-06 | PostgreSQL event-sequence race | Medium | Verified | Open |
+| R-06 | PostgreSQL event-sequence race | Medium | Verified | Fixed (#17) |
 | R-07 | WebSocket dropped every 30 s by API timeout middleware | Medium | Code reading | Open |
 | R-08 | Slow AI endpoints exceed server `WriteTimeout` | Medium | Suspected | Open |
 | R-09 | Live events do not cross nodes; UI shows stale data | Medium | Code reading | Open |
@@ -165,7 +165,7 @@ empty. Failed and cancelled runs never trigger a callback, and `deliverCallback`
 
 ### R-06 — PostgreSQL event-sequence race
 
-- [ ] **R-06** · Medium · Verified (reproduced on PostgreSQL 16: 54 of 60 concurrent signals failed
+- [x] **R-06** · Medium · Fixed in #17 · Verified (reproduced on PostgreSQL 16: 54 of 60 concurrent signals failed
       with a duplicate sequence; a cancel racing a completion deadlocked)
 
 **Where:** `getWorkflowTx` + `appendEventTx`; `claimNextTask` (Postgres path).
