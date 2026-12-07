@@ -75,6 +75,12 @@ export interface WorkflowActivitiesResponse {
 export interface RetryPolicy {
   maxAttempts: number
   backoffSeconds: number
+  /** Retry n waits backoffSeconds * backoffMultiplier^(n-1); omit or 1 for a fixed wait. */
+  backoffMultiplier?: number
+  /** Upper bound on the wait; omit for the built-in 24-hour cap. */
+  maxBackoffSeconds?: number
+  /** Randomize each wait between 50% and 100% of its computed value. */
+  jitter?: boolean
 }
 
 export interface WorkflowStepLayout {

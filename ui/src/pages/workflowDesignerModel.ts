@@ -15,6 +15,9 @@ export type ActivityNodeData = {
   inputRows: InputRow[]
   maxAttempts: number
   backoffSeconds: number
+  backoffMultiplier: number
+  maxBackoffSeconds: number
+  jitter: boolean
 }
 
 export type BasicNodeData = {
@@ -380,4 +383,22 @@ export function getPrecedingSteps(
     }
   }
   return result
+}
+
+/**
+ * The optional exponential-backoff fields of a step's retry policy, leaving
+ * out default values so documents of steps that don't use them stay unchanged.
+ */
+export function optionalBackoffFields(retry: {
+  backoffMultiplier?: number
+  maxBackoffSeconds?: number
+  jitter?: boolean
+} | undefined): { backoffMultiplier?: number; maxBackoffSeconds?: number; jitter?: boolean } {
+  const multiplier = Number(retry?.backoffMultiplier) || 0
+  const maxBackoff = Math.max(0, Math.floor(Number(retry?.maxBackoffSeconds) || 0))
+  return {
+    backoffMultiplier: multiplier > 1 ? multiplier : undefined,
+    maxBackoffSeconds: maxBackoff > 0 ? maxBackoff : undefined,
+    jitter: retry?.jitter ? true : undefined,
+  }
 }

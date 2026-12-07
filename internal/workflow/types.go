@@ -15,9 +15,19 @@ const (
 	StatusFailed    = "failed"
 )
 
+// RetryPolicy controls how a failed step is retried. Without the optional
+// backoff fields every retry waits BackoffSeconds, as before.
 type RetryPolicy struct {
 	MaxAttempts    int `json:"maxAttempts"`
 	BackoffSeconds int `json:"backoffSeconds"`
+	// BackoffMultiplier grows the wait per attempt: retry n waits
+	// BackoffSeconds * BackoffMultiplier^(n-1). 0 or 1 keeps the wait fixed.
+	BackoffMultiplier float64 `json:"backoffMultiplier,omitempty"`
+	// MaxBackoffSeconds caps the wait. 0 means only the built-in 24-hour cap.
+	MaxBackoffSeconds int `json:"maxBackoffSeconds,omitempty"`
+	// Jitter randomizes each wait between 50% and 100% of its computed value,
+	// so runs that fail together do not all retry at the same moment.
+	Jitter bool `json:"jitter,omitempty"`
 }
 
 type StepLayout struct {
