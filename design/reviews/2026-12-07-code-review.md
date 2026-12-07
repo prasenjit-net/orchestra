@@ -27,7 +27,7 @@ reference, and update any affected design document in the same change.
 |---|---|---|---|---|
 | R-01 | Timed-out signal wait stalls the whole task queue | Critical | Verified | Fixed (#11) |
 | R-02 | Cancel during step execution is overwritten | High | Verified | Fixed (#12) |
-| R-03 | Leases are never renewed; long steps can run twice | High | Code reading | Open |
+| R-03 | Leases are never renewed; long steps can run twice | High | Code reading | Fixed (#13) |
 | R-04 | `node.maxConcurrentTasks` is ignored; worker is serial | High | Code reading | Open |
 | R-05 | Callback delivery is not durable | Medium | Code reading | Open |
 | R-06 | PostgreSQL event-sequence race | Medium | Suspected | Open |
@@ -100,7 +100,7 @@ task is still `running` and still leased by this worker.
 
 ### R-03 — Leases are never renewed; long steps can run twice
 
-- [ ] **R-03** · High · Code reading
+- [x] **R-03** · High · Code reading · Fixed in #13
 
 **Where:** `claimNextTask` (`workflow.leaseDuration`, default 30 s); `requeueExpiredTasks`.
 
