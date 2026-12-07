@@ -26,7 +26,7 @@ reference, and update any affected design document in the same change.
 | ID | Title | Severity | Evidence | Status |
 |---|---|---|---|---|
 | R-01 | Timed-out signal wait stalls the whole task queue | Critical | Verified | Fixed (#11) |
-| R-02 | Cancel during step execution is overwritten | High | Verified | Open |
+| R-02 | Cancel during step execution is overwritten | High | Verified | Fixed (#12) |
 | R-03 | Leases are never renewed; long steps can run twice | High | Code reading | Open |
 | R-04 | `node.maxConcurrentTasks` is ignored; worker is serial | High | Code reading | Open |
 | R-05 | Callback delivery is not durable | Medium | Code reading | Open |
@@ -73,7 +73,7 @@ run never fails, and every other run stays `running`. During review, an unrelate
 
 ### R-02 — Cancel during step execution is overwritten
 
-- [ ] **R-02** · High · Verified
+- [x] **R-02** · High · Verified · Fixed in #12
 
 **Where:** `internal/workflow/service_tasks.go`: `completeTask`, `handleTaskFailure`,
 `delayTask`, `waitTaskForSignal`, `failTaskNow`.
@@ -87,11 +87,11 @@ task is still `running` and still leased by this worker.
 `running` and step 2 was `pending` after a mid-step cancel.
 
 **Fix.**
-- [ ] Inside each transaction, re-read the task and require `status = 'running' AND lease_owner = <workerID>`
+- [x] Inside each transaction, re-read the task and require `status = 'running' AND lease_owner = <workerID>`
       (or add those conditions to the `UPDATE` and check `RowsAffected`).
-- [ ] If ownership was lost, roll back, log, and discard the activity result.
-- [ ] Do not move an instance out of `canceled` / `completed` / `paused` from a stale worker.
-- [ ] Regression test: an activity that calls `CancelWorkflow` while it runs; assert the
+- [x] If ownership was lost, roll back, log, and discard the activity result.
+- [x] Do not move an instance out of `canceled` / `completed` / `paused` from a stale worker.
+- [x] Regression test: an activity that calls `CancelWorkflow` while it runs; assert the
       run stays `canceled` and no next task is inserted.
 
 **Done when:** operator actions taken during a step always win over the late result.
