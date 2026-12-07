@@ -720,3 +720,88 @@ export function optionalBackoffFields(retry: {
     jitter: retry?.jitter ? true : undefined,
   }
 }
+
+// ---- Change classification: what kind of save a designer edit needs ----
+
+export type WorkflowChangeKind = 'none' | 'layout' | 'definition'
+
+function sortedValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sortedValue)
+  }
+  if (!value || typeof value !== 'object') {
+    return value
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, entryValue]) => entryValue !== undefined)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, entryValue]) => [key, sortedValue(entryValue)]),
+  )
+}
+
+function normalizeOptionalObject(value: unknown) {
+  if (value == null) {
+    return undefined
+  }
+  if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) {
+    return undefined
+  }
+  return value
+}
+
+function normalizeStepTransitions(transitions: WorkflowStepTransition[] | null | undefined) {
+  if (transitions == null) {
+    return undefined
+  }
+  return transitions.map((transition) => ({
+    to: transition.to,
+    label: transition.label || undefined,
+    condition: transition.condition
+      ? {
+          path: transition.condition.path,
+          operator: transition.condition.operator,
+          value: transition.condition.value,
+        }
+      : undefined,
+  }))
+}
+
+export function comparableDocument(document: WorkflowDefinitionDocument, includeLayout: boolean): WorkflowDefinitionDocument {
+  return {
+    name: document.name,
+    description: document.description,
+    startSchemaId: document.startSchemaId || undefined,
+    endSchemaId: document.endSchemaId || undefined,
+    endOutput: normalizeOptionalObject(document.endOutput),
+    steps: document.steps.map((step) => ({
+      name: step.name,
+      activity: step.activity,
+      input: normalizeOptionalObject(step.input),
+      retry: {
+        maxAttempts: step.retry?.maxAttempts ?? 1,
+        backoffSeconds: step.retry?.backoffSeconds ?? 0,
+        ...optionalBackoffFields(step.retry),
+      },
+      layout: includeLayout ? step.layout : undefined,
+      transitions: normalizeStepTransitions(step.transitions as WorkflowStepTransition[] | null | undefined),
+    })),
+  }
+}
+
+function documentSignature(document: WorkflowDefinitionDocument, includeLayout: boolean) {
+  return JSON.stringify(sortedValue(comparableDocument(document, includeLayout)))
+}
+
+export function classifyWorkflowChange(currentDocument: WorkflowDefinitionDocument | undefined, nextDocument: WorkflowDefinitionDocument): WorkflowChangeKind {
+  if (!currentDocument) {
+    return 'definition'
+  }
+  if (documentSignature(currentDocument, true) === documentSignature(nextDocument, true)) {
+    return 'none'
+  }
+  if (documentSignature(currentDocument, false) === documentSignature(nextDocument, false)) {
+    return 'layout'
+  }
+  return 'definition'
+}

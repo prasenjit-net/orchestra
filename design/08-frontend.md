@@ -102,7 +102,19 @@ mutation invalidation remain required.
 ## Workflow designer
 
 The designer uses XYFlow nodes and edges while maintaining a domain document compatible
-with backend `StepDefinition`. It supports:
+with backend `StepDefinition`. Code is split by concern:
+
+| File | Contents |
+|---|---|
+| `pages/WorkflowDesignerPage.tsx` | Canvas state, toolbar, persistence and the page |
+| `pages/workflowDesignerModel.ts` | Pure logic: node/row types, document ↔ graph compilation, change classification, value/schema/context helpers |
+| `components/designer/` | Canvas node/edge renderers and the activity, edge-condition and boundary modals |
+
+The JSON schema editor follows the same pattern: `pages/jsonSchemaEditorModel.ts` holds the
+schema tree model, schema conversion, tree operations and validation, and
+`pages/JsonSchemaEditorPage.tsx` holds the UI.
+
+It supports:
 
 - adding and positioning activities;
 - editing activity-specific properties in modal surfaces;
@@ -183,7 +195,7 @@ The frontend may validate early for usability but cannot define security or work
 validity. It must not infer provider credential presence from raw/masked configuration,
 trust WebSocket payloads as canonical data, or persist secrets in local storage.
 
-There is currently no automated browser/unit test suite in `ui/package.json`; lint and
-production compilation are the enforced frontend checks. High-risk interaction changes
-therefore require deliberate manual browser verification until test infrastructure is
-added.
+Pure logic is covered by Vitest unit tests (`npm test --prefix ui`): the designer model
+and graph compilation, the JSON schema editor model, and the API client. There are no
+component or browser tests yet, so high-risk interaction changes still require deliberate
+manual browser verification.
