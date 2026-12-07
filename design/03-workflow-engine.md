@@ -238,11 +238,32 @@ bus and, with PostgreSQL, relayed to other nodes through `LISTEN/NOTIFY`. Consum
 must fetch durable state after receiving a live event and must tolerate missed or
 duplicate live events.
 
+## Delivery guarantees
+
+| What | Guarantee | Mechanism |
+|---|---|---|
+| Activity execution | **At least once.** An activity may run again after a crash, lease loss, forced shutdown, or a pause and resume. | Leases with renewal; expired leases are requeued. |
+| Recorded outcome | **At most one per claim, exactly one per task.** A late result from a claim that was canceled, paused, requeued or taken over is discarded, never written. | Every result transaction fences on `status = running`, `lease_owner` and `attempts`, after locking the run row. |
+| Run history | **Gap-free and ordered per run.** Event sequences are consecutive and each event commits with the state change it describes. | Run-row lock (PostgreSQL) or the single connection (SQLite); `UNIQUE (workflow_id, sequence)`. |
+| Operator actions | **Win over in-flight work.** Cancel, pause and requeue take effect even if the step is running; its result is then discarded. | Same fence as above. |
+| Callbacks | **At least once, durable.** Queued in the transaction that ends the run; retried across restarts until delivered or out of attempts. | `workflow_callbacks` outbox; `X-Orchestra-Delivery-ID` for receiver deduplication. |
+| Live events | **Best effort.** May be dropped or arrive late; never authoritative. | In-process bus, relayed between nodes with PostgreSQL `LISTEN/NOTIFY`. |
+
+Consequences for authors and integrators:
+
+- Activities with external side effects must be idempotent, or send an idempotency key derived
+  from stable identity such as the workflow ID and step name. Do not derive it from the attempt
+  number (see `10-operations-and-reliability.md`).
+- Callback receivers must deduplicate on `X-Orchestra-Delivery-ID`.
+- UIs and integrations must read state from the REST API; live events only say *what* to refetch.
+
 ## Core invariants
 
 - A run is permanently pinned to one definition version.
 - Published version documents are not modified by layout or semantic saves.
 - At most one task claim transaction changes a pending row to running at a time.
+- A task result is written only by the claim that currently owns the task.
+- Transactions that change a run lock the run row before any task row.
 - Durable event sequence increases with each committed workflow transition.
 - Scheduling the next task and updating instance position happen in one transaction.
 - Recovery may repeat external effects, so correctness cannot depend on exactly-once

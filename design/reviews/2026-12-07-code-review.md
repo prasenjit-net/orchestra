@@ -359,7 +359,7 @@ Run `npm test --prefix ui` locally; CI runs the same command.
 
 ### I-06 — Bring CLAUDE.md up to date
 
-- [ ] **I-06**
+- [x] **I-06**
 
 CLAUDE.md still describes `/ext/*` as unauthenticated and AI enhancement as GPT-4o only,
 and omits `internal/auth`, `internal/database`, clustering/nodes, import/export, JSON
@@ -367,7 +367,7 @@ schemas and the Postgres option. Point it at `design/` as the canonical referenc
 
 ### I-07 — Document delivery semantics
 
-- [ ] **I-07**
+- [x] **I-07** ("Delivery guarantees" in `design/03-workflow-engine.md`)
 
 Once R-02, R-03 and R-05 land, update `design/03-workflow-engine.md` and
 `design/10-operations-and-reliability.md` to state the guarantees explicitly:
